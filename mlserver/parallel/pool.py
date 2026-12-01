@@ -712,7 +712,13 @@ class InferencePool:
             # that completed before the frontend reached its cancellation
             # handler.
             if observers.settled and (
-                observers.deferred_loads == 0 or observers.late_outcome is not None
+                observers.deferred_loads == 0
+                or observers.late_outcome is not None
+                or (
+                    observers.outcome is not None
+                    and observers.outcome.error is not None
+                    and not observers.outcome.interrupted
+                )
             ):
                 on_settled(observers.late_outcome or observers.outcome)
                 return
@@ -720,11 +726,11 @@ class InferencePool:
 
         hook = _model_load_hook.get()
 
-        def remember_load_settlement(error: asyncio.CancelledError) -> None:
+        def remember_load_settlement(error: BaseException) -> None:
             if hook is None or hook.owner is None or candidate is None:
                 return
             hook.settlements[error] = register_observer
-            if hook.owner.cancelling():
+            if isinstance(error, asyncio.CancelledError) and hook.owner.cancelling():
                 # A callback can run in a child TaskGroup task. Its
                 # CancelledError is not guaranteed to be the same object that
                 # reaches the frontend hook, so retain an identity key for the
@@ -746,6 +752,7 @@ class InferencePool:
             self._dispatcher.register_load_settlement(message.id, late_settled)
 
         dispatch = asyncio.create_task(self._dispatcher.dispatch_update(message))
+        settlement: DispatchUpdateSettlement | None = None
         try:
             settlement = await asyncio.shield(dispatch)
             if message.update_type == ModelUpdateType.Load:
@@ -777,7 +784,11 @@ class InferencePool:
                     setattr(settlement.primary_error, "_interrupted", False)
                 raise settlement.primary_error
         except (Exception, asyncio.CancelledError) as error:
-            if isinstance(error, asyncio.CancelledError):
+            if isinstance(error, asyncio.CancelledError) or (
+                message.update_type == ModelUpdateType.Load
+                and settlement is not None
+                and settlement.deferred_loads > 0
+            ):
                 remember_load_settlement(error)
             self._begin_recovery(dispatch, message, observers)
             raise
@@ -881,6 +892,11 @@ class InferencePool:
                         outcome = observers.late_outcome
                     notify = (
                         not observers.deferred_loads
+                        or (
+                            outcome is not None
+                            and outcome.error is not None
+                            and not outcome.interrupted
+                        )
                         or observers.late_outcome is not None
                     )
                 else:
@@ -1084,7 +1100,10 @@ class InferencePool:
             # parent queue retirement are confirmed. A kill is only a request.
             try:
                 if self._owned_dispatcher is not None:
-                    self._dispatcher.on_worker_stop(worker, -1)
+                    # Revoke routing immediately, but leave deferred load
+                    # obligations correlated until the response channel has
+                    # drained or dispatcher shutdown invalidates them.
+                    self._dispatcher.revoke_worker(worker, -1)
             except (Exception, asyncio.CancelledError) as error:
                 # Revocation/socket cleanup failure must not skip confirming
                 # this child's exit or attempting independent worker cleanup.

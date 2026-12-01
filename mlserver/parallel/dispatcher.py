@@ -318,12 +318,8 @@ class Dispatcher:
         self._ready_workers[worker.pid] = worker  # type: ignore
         self._reset_round_robin()
 
-    def on_worker_stop(self, worker: Worker, exit_code: int):
-        """
-        Handler for workers that stopped unexpectedly. Removes the worker from
-        the active pool, resets the round-robin iterator, and cancels all
-        in-flight requests assigned to that worker.
-        """
+    def revoke_worker(self, worker: Worker, exit_code: int) -> None:
+        """Remove a worker from routing without settling deferred loads."""
         pid = worker.pid
         if pid is not None and self._workers.get(pid) is worker:
             del self._workers[pid]
@@ -333,14 +329,29 @@ class Dispatcher:
 
         self._reset_round_robin()
         try:
-            if pid is not None:
-                self.retire_worker_load_settlements(pid)
             if self._transport is not None and pid is not None:
                 self._transport.forget_worker(worker, exit_code)
         finally:
             # Socket retirement can fail after routing has been revoked. The
             # response waiters still need this incarnation's terminal result.
             self._async_responses.cancel(worker, exit_code)
+
+    def on_worker_stop(self, worker: Worker, exit_code: int):
+        """
+        Handler for workers that stopped unexpectedly. Removes the worker from
+        the active pool, resets the round-robin iterator, and cancels all
+        in-flight requests assigned to that worker.
+
+        The worker has reached a terminal state on this path, so its deferred
+        load obligations can also be retired. Pool shutdown uses
+        ``revoke_worker`` separately and lets the response channel drain first.
+        """
+        pid = worker.pid
+        try:
+            self.revoke_worker(worker, exit_code)
+        finally:
+            if pid is not None:
+                self.retire_worker_load_settlements(pid)
 
     def start(self):
         self._active = True
@@ -376,7 +387,9 @@ class Dispatcher:
     async def _process_responses(self):
         logger.debug("Starting response processing loop...")
         loop = asyncio.get_running_loop()
-        while self._active:
+        # Shutdown disables restart via _active, but the reader must continue
+        # through queued results until the terminal sentinel is consumed.
+        while True:
             response = await loop.run_in_executor(self._executor, self._responses.get)
 
             # If the queue gets terminated, detect the "sentinel value" and
@@ -442,6 +455,8 @@ class Dispatcher:
                         worker_pid, _LoadOutcome(interrupted=True)
                     )
             else:
+                if not pending.outcomes:
+                    pending.outcomes.append(_LoadOutcome(interrupted=True))
                 pending.expected = len(pending.outcomes)
             self._finish_load_settlement(settlement_id, pending)
 
@@ -621,12 +636,8 @@ class Dispatcher:
 
     async def stop(self, timeout: float = 5):
         self._active = False
-        self.invalidate_load_settlements()
         self._ready_workers.clear()
         self._reset_round_robin()
-        # A worker killed while writing can leave a broken response queue.
-        # Never block the event loop indefinitely in executor.shutdown().
-        self._executor.shutdown(wait=False)
         failures: list[BaseException] = []
         if self._transport is not None:
             try:
@@ -634,14 +645,27 @@ class Dispatcher:
             except (Exception, asyncio.CancelledError) as error:
                 failures.append(error)
         if self._process_responses_task is not None:
-            # Cancelling an executor Future does not stop its Queue.get().
-            # Wake the reader before joining it, while the queue is still open.
-            if not self._process_responses_task.done():
-                self._responses.put(END_OF_QUEUE)
             try:
-                await cancel_task(self._process_responses_task)
+                if not self._process_responses_task.done():
+                    # Wake a blocked reader in every case. Only outstanding
+                    # load observations require draining queued responses;
+                    # otherwise retain immediate reader cancellation.
+                    self._responses.put(END_OF_QUEUE)
+                    if self._pending_load_settlements:
+                        await asyncio.wait_for(
+                            asyncio.shield(self._process_responses_task), timeout
+                        )
             except (Exception, asyncio.CancelledError) as error:
                 failures.append(error)
+            finally:
+                try:
+                    await cancel_task(self._process_responses_task)
+                except (Exception, asyncio.CancelledError) as error:
+                    failures.append(error)
+        # A killed writer can leave a broken queue. A drain deadline cancels
+        # the coroutine, but not its native Queue.get(); retain the bounded
+        # thread join and report incomplete cleanup rather than blocking here.
+        self._executor.shutdown(wait=False)
         for thread in self._executor._threads:
             await asyncio.to_thread(thread.join, timeout)
             if thread.is_alive():
@@ -651,5 +675,9 @@ class Dispatcher:
                         "dispatcher resources remain owned"
                     )
                 )
+        # Reception has drained or been stopped after a cleanup failure.
+        # Preserve confirmed results consumed during the drain and mark only
+        # unanswered obligations interrupted.
+        self.invalidate_load_settlements()
         if failures:
             raise failures[0]

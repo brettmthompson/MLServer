@@ -256,6 +256,9 @@ later raises an exception (including its own `TimeoutError`) or returns `False`,
 the server logs the cause and records the bounded reason if the attempt is still
 current. If the worker also reaches its own `model_operation_timeout`, that
 deadline alone does not confirm a runtime failure.
+With independently configured internal registry and worker deadlines, a worker
+deadline can be reported first. Its interrupted error remains the caller's load
+error, while retained preparation is still observed for a later confirmed failure.
 Observing catalog removal invalidates the attempt, even if the same version
 reappears before preparation finishes. A pending or cancelled preparation, or a
 successful preparation abandoned at the deadline, does not create a failure record.

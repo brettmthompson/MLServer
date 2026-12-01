@@ -12,6 +12,8 @@ from mlserver.errors import (
     ModelUnloadError,
 )
 from mlserver.registry import MultiModelRegistry, SingleModelRegistry, model_initialiser
+from mlserver.registry import _LoadObserver, _LoadOutcome, _model_load_hook
+from mlserver.parallel.errors import WorkerError
 from mlserver.settings import ModelSettings, ModelParameters
 
 from .fixtures import SlowModel, SumModel
@@ -433,6 +435,74 @@ async def test_interrupted_worker_load_does_not_record_failure(
         await registry.load(sum_model_settings)
 
     assert not registry.has_load_failure(sum_model_settings)
+
+
+@pytest.mark.parametrize("superseded", [None, "retry", "catalog-removal"])
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
+    sum_model_settings: ModelSettings, superseded, cleanup_fails
+):
+    observers: list[_LoadObserver] = []
+    primary = WorkerError(
+        TimeoutError(), deadline_expired=True, settlement_pending=True
+    )
+    first = True
+
+    async def interrupted_load(model: MLModel) -> MLModel:
+        nonlocal first
+        if first:
+            first = False
+            hook = _model_load_hook.get()
+            assert hook is not None
+            hook.settlements[primary] = observers.append
+            raise primary
+        return model
+
+    cleanup_error = RuntimeError("cleanup failed")
+
+    async def unload(model: MLModel) -> MLModel:
+        nonlocal cleanup_fails
+        if cleanup_fails:
+            cleanup_fails = False
+            raise cleanup_error
+        return model
+
+    registry = MultiModelRegistry(
+        on_model_load=[interrupted_load], on_model_unload=[unload]
+    )
+    try:
+        expected_error: type[Exception] = (
+            ModelLoadError if cleanup_fails else WorkerError
+        )
+        with pytest.raises(expected_error) as raised:
+            await registry.load(sum_model_settings)
+        if expected_error is ModelLoadError:
+            assert raised.value.__cause__ is primary
+            assert getattr(raised.value, "cleanup_error", None) is not None
+            assert getattr(raised.value, "_interrupted", False)
+        else:
+            assert raised.value is primary
+        single = registry._models[sum_model_settings.name]
+        await single._drain_cleanup(retry=True)
+        assert not registry.has_load_failure(sum_model_settings)
+        assert single._initial_loads
+        assert len(observers) == 1
+
+        if superseded == "retry":
+            published = await registry.load(sum_model_settings)
+        elif superseded == "catalog-removal":
+            registry.forget_missing_load_failures([])
+            registry.forget_missing_load_failures([sum_model_settings])
+
+        observers[0](_LoadOutcome(error=ValueError("late runtime rejection")))
+        assert registry.has_load_failure(sum_model_settings) == (superseded is None)
+        assert not single._initial_loads
+        if superseded == "retry":
+            assert (
+                await registry.get_model(published.name, published.version) is published
+            )
+    finally:
+        await registry.unload(sum_model_settings.name)
 
 
 async def test_load_error_with_cleanup_failure_preserves_original_error(

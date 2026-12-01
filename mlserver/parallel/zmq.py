@@ -99,6 +99,8 @@ class ParentTransport:
             and self._failure is None
             and self._receiver is not None
             and not self._receiver.done()
+            and self._loop is not None
+            and self._loop.is_running()
         )
 
     def start(

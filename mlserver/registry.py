@@ -42,7 +42,7 @@ class _ModelLoadHook:
     """Worker settlements that this invocation can pass to its frontend load."""
 
     owner: asyncio.Task | None
-    settlements: dict[asyncio.CancelledError | int, _ObserveWorkerLoad] = field(
+    settlements: dict[BaseException | int, _ObserveWorkerLoad] = field(
         default_factory=dict
     )
 
@@ -57,6 +57,7 @@ class _InitialLoadAttempt:
     """Internal ownership token for one non-parallel initial load attempt."""
 
     version: str
+    observing_worker_load: bool = False
 
 
 @dataclass
@@ -289,9 +290,13 @@ class SingleModelRegistry:
                 # Worker deadlines are represented by WorkerError without a
                 # confirmed runtime result. Preserve the primary exception,
                 # but do not turn that uncertainty into a load diagnostic.
-                self._finish_initial_load(
-                    attempt, failed=not getattr(error, "_interrupted", False)
-                )
+                # An accepted worker preparation can outlive its interrupted
+                # response. Its observer retains this exact attempt until the
+                # runtime result arrives, independently of frontend cleanup.
+                if attempt is None or not attempt.observing_worker_load:
+                    self._finish_initial_load(
+                        attempt, failed=not getattr(error, "_interrupted", False)
+                    )
                 raise
             self._finish_initial_load(attempt, failed=False)
             # Workers stage replacement publication until the main process
@@ -456,12 +461,14 @@ class SingleModelRegistry:
                     try:
                         model = await callback(model)
                         hook_models.append(model)
-                    except asyncio.CancelledError as error:
+                    except (Exception, asyncio.CancelledError) as error:
                         # A direct await preserves the worker's cancellation. A task
                         # group may propagate a new one for the same candidate.
-                        observe_worker_load = hook.settlements.get(
-                            error
-                        ) or hook.settlements.get(id(model))
+                        observe_worker_load = hook.settlements.get(error)
+                        if isinstance(error, asyncio.CancelledError):
+                            observe_worker_load = (
+                                observe_worker_load or hook.settlements.get(id(model))
+                            )
                         raise
                     finally:
                         _model_load_hook.reset(token)
@@ -491,7 +498,13 @@ class SingleModelRegistry:
                 hooked._load_complete()
         except (Exception, asyncio.CancelledError) as load_error:
             interrupted = getattr(load_error, "_interrupted", False)
-            if isinstance(load_error, asyncio.CancelledError):
+            if observe_worker_load is not None:
+                if attempt is not None:
+                    attempt.observing_worker_load = True
+                observe_worker_load(
+                    partial(self._abandoned_load_settled, attempt, model_msg)
+                )
+            elif isinstance(load_error, asyncio.CancelledError):
                 if preparation is not None:
                     if on_settlement_registered is not None:
                         on_settlement_registered()
@@ -504,10 +517,6 @@ class SingleModelRegistry:
                             model_msg,
                             on_settlement=on_settlement,
                         )
-                    )
-                elif observe_worker_load is not None:
-                    observe_worker_load(
-                        partial(self._abandoned_load_settled, attempt, model_msg)
                     )
                 else:
                     self._finish_initial_load(attempt, failed=False)

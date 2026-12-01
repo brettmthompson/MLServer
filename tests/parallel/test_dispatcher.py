@@ -1,6 +1,7 @@
 import pytest
 import asyncio
 from unittest.mock import Mock
+from threading import Event
 from typing import cast
 
 from mlserver.types import InferenceResponse
@@ -336,11 +337,47 @@ async def test_worker_exit_preserves_received_deferred_load_failure(responses):
     assert not observed[0].interrupted
 
 
+async def test_worker_revoke_keeps_deferred_obligation_until_response_drains(responses):
+    worker = cast(Worker, Mock(spec=Worker, pid=101))
+    dispatcher = Dispatcher({101: worker}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+    dispatcher.configure_load_settlement("broadcast", 1, {101})
+
+    dispatcher.revoke_worker(worker, 1)
+    assert observed == []
+
+    failure = WorkerError(ValueError("late load failed"))
+    dispatcher._resolve_response(
+        ModelLoadSettlementMessage(
+            id="broadcast",
+            worker_pid=101,
+            exception=failure,
+        )
+    )
+
+    assert len(observed) == 1
+    assert observed[0].error is failure
+    assert not observed[0].interrupted
+
+
 async def test_stop_settles_pending_load_observation(responses):
     dispatcher = Dispatcher({}, responses)
     observed = []
     dispatcher.register_load_settlement("broadcast", observed.append)
     dispatcher.configure_load_settlement("broadcast", 1, {101})
+
+    await dispatcher.stop()
+
+    assert len(observed) == 1
+    assert observed[0].error is None
+    assert observed[0].interrupted
+
+
+async def test_stop_before_settlement_configuration_is_interrupted(responses):
+    dispatcher = Dispatcher({}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
 
     await dispatcher.stop()
 
@@ -368,6 +405,77 @@ async def test_stop_preserves_received_deferred_load_failure(responses):
     assert len(observed) == 1
     assert observed[0].error is failure
     assert not observed[0].interrupted
+
+
+@pytest.mark.parametrize("configured", [False, True])
+async def test_stop_drains_queued_load_failure_before_invalidation(
+    responses, configured
+):
+    dispatcher = Dispatcher({}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+    if configured:
+        dispatcher.configure_load_settlement("broadcast", 2, {101, 202})
+    dispatcher.start()
+    try:
+        # Neither result has reached the dispatcher yet. The success forces the
+        # reader to perform another receive after shutdown has started.
+        responses.put(ModelLoadSettlementMessage(id="broadcast", worker_pid=101))
+        responses.put(
+            ModelLoadSettlementMessage(
+                id="broadcast",
+                worker_pid=202,
+                exception=WorkerError(ValueError("queued load failure")),
+            )
+        )
+        assert observed == []
+        await asyncio.wait_for(dispatcher.stop(), 10)
+        assert len(observed) == 1
+        assert observed[0].error is not None
+        assert "queued load failure" in str(observed[0].error)
+        assert not observed[0].interrupted
+        assert not dispatcher._pending_load_settlements
+        assert dispatcher._process_responses_task.done()
+        assert all(not thread.is_alive() for thread in dispatcher._executor._threads)
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.parametrize("pending_load", [False, True])
+async def test_stop_bounds_stalled_response_drain(responses, mocker, pending_load):
+    dispatcher = Dispatcher({}, responses)
+    entered, release = Event(), Event()
+    original_get = responses.get
+
+    def stalled_get():
+        entered.set()
+        release.wait()
+        return original_get()
+
+    mocker.patch.object(responses, "get", side_effect=stalled_get)
+    observed = []
+    if pending_load:
+        dispatcher.register_load_settlement("broadcast", observed.append)
+    dispatcher.start()
+    try:
+        assert await asyncio.wait_for(asyncio.to_thread(entered.wait, 2), 3)
+        expected_error = asyncio.TimeoutError if pending_load else RuntimeError
+        with pytest.raises(expected_error):
+            await asyncio.wait_for(dispatcher.stop(timeout=0.01), 2)
+        assert dispatcher._process_responses_task.cancelled()
+        if pending_load:
+            assert len(observed) == 1
+            assert observed[0].interrupted
+            assert observed[0].error is None
+        else:
+            assert observed == []
+        assert not dispatcher._active
+    finally:
+        # Cancellation cannot stop native Queue.get. Release the simulated
+        # stall and join its actual thread before the fixture closes the queue.
+        release.set()
+        await dispatcher.stop()
+        assert all(not thread.is_alive() for thread in dispatcher._executor._threads)
 
 
 async def test_worker_update_retains_broadcast_id_for_deferred_settlement(
