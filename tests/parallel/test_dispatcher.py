@@ -311,6 +311,31 @@ async def test_worker_exit_retires_deferred_load_obligation(responses):
     assert not observed[0].interrupted
 
 
+async def test_worker_exit_preserves_received_deferred_load_failure(responses):
+    worker = cast(Worker, Mock(spec=Worker, pid=101))
+    dispatcher = Dispatcher({101: worker}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+    failure = WorkerError(ValueError("late load failed"))
+
+    # The worker can report its confirmed result before the aggregate dispatch
+    # has configured the expected worker set. Its later retirement must not
+    # replace that result with an interrupted outcome.
+    dispatcher._resolve_response(
+        ModelLoadSettlementMessage(
+            id="broadcast",
+            worker_pid=101,
+            exception=failure,
+        )
+    )
+    dispatcher.on_worker_stop(worker, 1)
+    dispatcher.configure_load_settlement("broadcast", 1, {101})
+
+    assert len(observed) == 1
+    assert observed[0].error is failure
+    assert not observed[0].interrupted
+
+
 async def test_stop_settles_pending_load_observation(responses):
     dispatcher = Dispatcher({}, responses)
     observed = []
@@ -322,6 +347,27 @@ async def test_stop_settles_pending_load_observation(responses):
     assert len(observed) == 1
     assert observed[0].error is None
     assert observed[0].interrupted
+
+
+async def test_stop_preserves_received_deferred_load_failure(responses):
+    dispatcher = Dispatcher({}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+    dispatcher.configure_load_settlement("broadcast", 2, {101, 202})
+    failure = WorkerError(ValueError("late load failed"))
+    dispatcher._resolve_response(
+        ModelLoadSettlementMessage(
+            id="broadcast",
+            worker_pid=101,
+            exception=failure,
+        )
+    )
+
+    await dispatcher.stop()
+
+    assert len(observed) == 1
+    assert observed[0].error is failure
+    assert not observed[0].interrupted
 
 
 async def test_worker_update_retains_broadcast_id_for_deferred_settlement(

@@ -414,13 +414,10 @@ class Dispatcher:
             return
         if workers is not None:
             pending.expected_workers = set(workers)
-            pending.worker_outcomes.update(
-                {
-                    worker_pid: _LoadOutcome(interrupted=True)
-                    for worker_pid in pending.retired_workers
-                    if worker_pid in pending.expected_workers
-                }
-            )
+            for worker_pid in pending.retired_workers & pending.expected_workers:
+                pending.worker_outcomes.setdefault(
+                    worker_pid, _LoadOutcome(interrupted=True)
+                )
         else:
             pending.expected = expected
         if pending.ready:
@@ -439,12 +436,10 @@ class Dispatcher:
         """Resolve pending observations as interrupted during terminal close."""
         for settlement_id, pending in list(self._pending_load_settlements.items()):
             if pending.expected_workers is not None:
-                pending.worker_outcomes.update(
-                    {
-                        worker_pid: _LoadOutcome(interrupted=True)
-                        for worker_pid in pending.expected_workers
-                    }
-                )
+                for worker_pid in pending.expected_workers:
+                    pending.worker_outcomes.setdefault(
+                        worker_pid, _LoadOutcome(interrupted=True)
+                    )
             else:
                 pending.expected = len(pending.outcomes)
             self._finish_load_settlement(settlement_id, pending)
