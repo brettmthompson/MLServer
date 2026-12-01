@@ -792,6 +792,7 @@ class InferencePool:
         observers: _RecoveryObservers | None = None,
     ) -> None:
         self._quarantined_workers.update(self._dispatcher._ready_workers)
+        logger.debug("Starting model-update recovery on %s", self.name)
         self._dispatcher._ready_workers.clear()
         self._dispatcher._reset_round_robin()
         previous = self._recovery_task
@@ -861,6 +862,7 @@ class InferencePool:
                     if self._workers.get(pid) is worker:
                         self._dispatcher.on_worker_ready(worker)
                 self._quarantined_workers.clear()
+                logger.debug("Completed model-update recovery on %s", self.name)
         finally:
             if observers is not None:
                 outcome = (

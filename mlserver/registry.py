@@ -269,6 +269,7 @@ class SingleModelRegistry:
             attempt = self._begin_initial_load(version or "")
 
         with model_context(model_settings):
+            logger.debug("Preparing model %r version %r", new_model.name, version)
             try:
                 # Hooks may amend settings. Keep an existing instance's configuration
                 # intact and report a failure against the version originally requested.
@@ -333,6 +334,7 @@ class SingleModelRegistry:
         # their cleanup can finish, but prevent a stale settlement from
         # restoring a failure after this instance is later unloaded.
         self._invalidate_initial_load(published_version)
+        logger.debug("Published model %r version %r", model.name, model.version)
         cleanup = [self._start_cleanup(old) for old in retired]
         results = await asyncio.gather(
             *(asyncio.shield(task) for task in cleanup), return_exceptions=True
@@ -698,6 +700,9 @@ class SingleModelRegistry:
     ) -> asyncio.Task:
         task = self._cleanup_tasks.get(model)
         if task is None:
+            logger.debug(
+                "Cleanup pending for model %r version %r", model.name, model.version
+            )
             if preparation is not None:
                 self._cleanup_preparations[model] = preparation
             preparation = self._cleanup_preparations.get(model)
@@ -708,6 +713,9 @@ class SingleModelRegistry:
 
     def _cleanup_done(self, model: MLModel, task: asyncio.Task) -> None:
         if not task.cancelled() and task.exception() is None:
+            logger.debug(
+                "Cleanup completed for model %r version %r", model.name, model.version
+            )
             self._cleanup_tasks.pop(model, None)
             self._cleanup_preparations.pop(model, None)
         else:
