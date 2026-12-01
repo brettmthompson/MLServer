@@ -269,7 +269,6 @@ class SingleModelRegistry:
             attempt = self._begin_initial_load(version or "")
 
         with model_context(model_settings):
-            logger.debug("Preparing model %r version %r", new_model.name, version)
             try:
                 # Hooks may amend settings. Keep an existing instance's configuration
                 # intact and report a failure against the version originally requested.
@@ -278,6 +277,7 @@ class SingleModelRegistry:
                     if previous_loaded_model is not None
                     else model_settings
                 )
+                logger.debug("Preparing model %r version %r", new_model.name, version)
                 new_model = await self._load_model(
                     new_model,
                     previous_loaded_model is not None,
