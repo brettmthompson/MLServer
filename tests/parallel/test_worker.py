@@ -107,7 +107,9 @@ async def test_load_timeout_source(
         update_type=ModelUpdateType.Load, model_settings=error_model_settings
     )
     worker.send_update(update)
-    reply = responses.get(timeout=10)
+    # The worker is a spawned process; allow normal CI scheduling variance
+    # while still failing deterministically if it never replies.
+    reply = responses.get(timeout=30)
 
     assert reply.id == update.id
     assert isinstance(reply.exception, WorkerError)

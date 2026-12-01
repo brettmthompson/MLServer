@@ -8,6 +8,7 @@ from mlserver.parallel.errors import WorkerError, WorkerStop, NoWorkersAvailable
 from mlserver.parallel.dispatcher import Dispatcher
 from mlserver.parallel.messages import (
     ModelResponseMessage,
+    ModelLoadSettlementMessage,
     ModelUpdateMessage,
     ModelRequestMessage,
 )
@@ -215,7 +216,13 @@ async def test_dispatch_update_returns_non_worker_error(
     settlement = await dispatcher.dispatch_update(load_message)
     assert isinstance(settlement.primary_error, RuntimeError)
     assert settlement.primary_error.args == ("update failed",)
-    assert settlement.late_load_failure is (second_reply if confirmed else None)
+    if confirmed:
+        assert settlement.load_outcome is not None
+        assert settlement.load_outcome.error is second_reply
+        assert not settlement.load_outcome.interrupted
+    else:
+        assert settlement.load_outcome is not None
+        assert settlement.load_outcome.interrupted
 
 
 async def test_load_failure_is_scoped_to_one_broadcast(
@@ -232,16 +239,67 @@ async def test_load_failure_is_scoped_to_one_broadcast(
 
     settlement = await dispatcher.dispatch_update(load_message)
     assert settlement.primary_error is failure
-    assert settlement.late_load_failure is failure
+    assert settlement.load_outcome is not None
+    assert settlement.load_outcome.error is failure
+    assert not settlement.load_outcome.interrupted
 
     settlement = await dispatcher.dispatch_update(load_message)
     assert settlement.successes == [success]
     assert settlement.primary_error is None
-    assert settlement.late_load_failure is None
+    assert settlement.load_outcome is not None
+    assert settlement.load_outcome.error is None
+    assert not settlement.load_outcome.interrupted
 
     settlement = await dispatcher.dispatch_update(unload_message)
     assert settlement.primary_error is failure
-    assert settlement.late_load_failure is None
+    assert settlement.load_outcome is None
+
+
+async def test_deferred_load_settlement_is_buffered_and_aggregated(
+    responses,
+):
+    dispatcher = Dispatcher({}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+
+    dispatcher._resolve_response(
+        ModelLoadSettlementMessage(
+            id="broadcast",
+            interrupted=True,
+        )
+    )
+    assert observed == []
+
+    dispatcher._resolve_response(
+        ModelLoadSettlementMessage(
+            id="broadcast",
+            exception=WorkerError(ValueError("late load failed")),
+        )
+    )
+    dispatcher.configure_load_settlement("broadcast", expected=2)
+
+    assert len(observed) == 1
+    assert observed[0].error is not None
+    assert not observed[0].interrupted
+
+
+async def test_worker_update_retains_broadcast_id_for_deferred_settlement(
+    responses, mocker, load_message
+):
+    worker = mocker.Mock()
+    dispatcher = Dispatcher({1: worker}, responses)
+    update = load_message
+
+    operation = asyncio.create_task(
+        dispatcher.dispatch_update_to_worker(worker, update)
+    )
+    await asyncio.sleep(0)
+    sent = worker.send_update.call_args.args[0]
+    assert sent.id != update.id
+    assert sent.settlement_id == update.id
+
+    dispatcher._resolve_response(ModelResponseMessage(id=sent.id))
+    assert await operation == ModelResponseMessage(id=sent.id)
 
 
 async def test_dispatch_update_returns_no_workers_error_for_load(

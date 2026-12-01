@@ -17,6 +17,28 @@ from mlserver.settings import ModelSettings, ModelParameters
 from .fixtures import SlowModel
 
 
+def patch_model_load(mocker, registry, model_settings, load):
+    """Patch the registry initializer so reloads use the test instance method.
+
+    Patching the class from ``ModelSettings.implementation`` is fragile when
+    development-mode module reloads replace that class object. Patching the
+    initializer keeps the test attached to the concrete registry owner.
+    """
+    if isinstance(registry, MultiModelRegistry):
+        owner = registry._models.get(model_settings.name, registry)
+    else:
+        owner = registry
+
+    initialiser = owner._model_initialiser
+
+    def initialise(settings):
+        model = initialiser(settings)
+        model.load = load
+        return model
+
+    return mocker.patch.object(owner, "_model_initialiser", side_effect=initialise)
+
+
 @pytest.fixture
 async def model_registry(
     model_registry: MultiModelRegistry, mocker
@@ -109,12 +131,12 @@ async def test_reload_model(
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def controlled_load(model: SlowModel) -> bool:
+    async def controlled_load() -> bool:
         started.set()
         await release.wait()
         return True
 
-    mocker.patch.object(sum_model_settings.implementation, "load", new=controlled_load)
+    patch_model_load(mocker, model_registry, sum_model_settings, controlled_load)
     existing_model = await model_registry.get_model(sum_model_settings.name)
     reload_task = asyncio.create_task(model_registry.load(sum_model_settings))
     await started.wait()
@@ -301,6 +323,97 @@ async def test_model_load_error(
     assert models[0].name == "sum-model"
 
 
+async def test_initial_load_failures_are_scoped_per_version(
+    sum_model_settings: ModelSettings,
+):
+    registry = SingleModelRegistry(sum_model_settings)
+    first = registry._begin_initial_load("1")
+    second = registry._begin_initial_load("2")
+
+    registry._finish_initial_load(first, failed=True)
+
+    assert registry._load_failures == {(sum_model_settings.name, "1")}
+    assert second in registry._initial_loads["2"].pending
+
+    registry._finish_initial_load(second, failed=False)
+
+    assert registry._load_failures == {(sum_model_settings.name, "1")}
+    assert not registry._initial_loads
+
+
+async def test_stale_initial_load_attempt_cannot_record_failure(
+    sum_model_settings: ModelSettings,
+):
+    registry = SingleModelRegistry(sum_model_settings)
+    version = "1"
+    key = (sum_model_settings.name, version)
+    first = registry._begin_initial_load(version)
+    second = registry._begin_initial_load(version)
+
+    registry._finish_initial_load(first, failed=True)
+
+    assert not registry._load_failures
+    assert second in registry._initial_loads[version].pending
+
+    registry._finish_initial_load(second, failed=True)
+
+    assert registry._load_failures == {key}
+    assert not registry._initial_loads
+
+
+async def test_missing_catalog_entry_invalidates_pending_initial_load(
+    sum_model_settings: ModelSettings,
+):
+    registry = SingleModelRegistry(sum_model_settings)
+    attempt = registry._begin_initial_load("1")
+    assert not registry.empty()
+
+    registry._forget_missing_initial_loads(set())
+    registry._finish_initial_load(attempt, failed=True)
+
+    assert not registry._load_failures
+    assert not registry._initial_loads
+    assert registry.empty()
+
+
+async def test_pending_initial_load_keeps_registry_attached(
+    sum_model_settings: ModelSettings,
+):
+    registry = MultiModelRegistry()
+    single = SingleModelRegistry(
+        sum_model_settings, load_failures=registry._load_failures
+    )
+    registry._models[sum_model_settings.name] = single
+    attempt = single._begin_initial_load("1")
+
+    await registry.unload(sum_model_settings.name)
+
+    assert registry._models[sum_model_settings.name] is single
+    registry.forget_missing_load_failures([])
+    single._finish_initial_load(attempt, failed=True)
+    assert not registry.has_load_failure(sum_model_settings)
+
+    await registry.unload(sum_model_settings.name)
+    assert sum_model_settings.name not in registry._models
+
+
+async def test_interrupted_worker_load_does_not_record_failure(
+    sum_model_settings: ModelSettings,
+):
+    class InterruptedWorkerLoad(Exception):
+        _interrupted = True
+
+    async def interrupted_load(_model: MLModel) -> MLModel:
+        raise InterruptedWorkerLoad("worker deadline")
+
+    registry = MultiModelRegistry(on_model_load=[interrupted_load])
+
+    with pytest.raises(InterruptedWorkerLoad):
+        await registry.load(sum_model_settings)
+
+    assert not registry.has_load_failure(sum_model_settings)
+
+
 async def test_load_error_with_cleanup_failure_preserves_original_error(
     load_error_model_settings: ModelSettings,
 ):
@@ -334,12 +447,12 @@ async def test_cancelled_load_settles_and_marks_model_ready(
     started = asyncio.Event()
     finish = asyncio.Event()
 
-    async def controlled_load(model: SlowModel) -> bool:
+    async def controlled_load() -> bool:
         started.set()
         await finish.wait()
         return True
 
-    mocker.patch.object(slow_model_settings.implementation, "load", new=controlled_load)
+    patch_model_load(mocker, model_registry, slow_model_settings, controlled_load)
 
     load_task = asyncio.create_task(model_registry.load(slow_model_settings))
     await started.wait()
@@ -370,12 +483,12 @@ async def test_cancelled_reload_settles_and_replaces_model(
     started = asyncio.Event()
     finish = asyncio.Event()
 
-    async def controlled_load(model: SlowModel) -> bool:
+    async def controlled_load() -> bool:
         started.set()
         await finish.wait()
         return True
 
-    mocker.patch.object(sum_model_settings.implementation, "load", new=controlled_load)
+    patch_model_load(mocker, model_registry, sum_model_settings, controlled_load)
     old_model = await model_registry.get_model(sum_model_settings.name)
     reload_task = asyncio.create_task(model_registry.load(sum_model_settings))
     await started.wait()
@@ -455,13 +568,13 @@ async def test_single_model_registry_load_cancellation_settles(
     started = asyncio.Event()
     finish = asyncio.Event()
 
-    async def controlled_load(model: MLModel) -> bool:
+    async def controlled_load() -> bool:
         started.set()
         await finish.wait()
         return True
 
-    mocker.patch.object(sum_model_settings.implementation, "load", new=controlled_load)
     registry = SingleModelRegistry(sum_model_settings)
+    patch_model_load(mocker, registry, sum_model_settings, controlled_load)
     load_task = asyncio.create_task(registry.load(sum_model_settings))
     await started.wait()
     loading_model = await registry.get_model()
@@ -487,12 +600,12 @@ async def test_single_model_registry_reload_cancellation_settles(
     started = asyncio.Event()
     finish = asyncio.Event()
 
-    async def controlled_load(model: MLModel) -> bool:
+    async def controlled_load() -> bool:
         started.set()
         await finish.wait()
         return True
 
-    mocker.patch.object(sum_model_settings.implementation, "load", new=controlled_load)
+    patch_model_load(mocker, registry, sum_model_settings, controlled_load)
     reload_task = asyncio.create_task(registry.load(sum_model_settings))
     await started.wait()
 

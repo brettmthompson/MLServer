@@ -108,13 +108,20 @@ async def test_index_keeps_last_failure_during_retry(
 
     retry_error = "retry failed: " + "x" * 8192
 
-    async def fail_retry(model):
+    async def fail_retry():
         (row,) = await handlers.index(request)
         assert (row.state, row.reason) == (State.LOADING, "")
         assert registry.has_load_failure(settings)
         raise MLServerError(retry_error)
 
-    mocker.patch.object(settings.implementation, "load", fail_retry)
+    initialiser = registry._model_initialiser
+
+    def initialise_retry(model_settings):
+        model = initialiser(model_settings)
+        model.load = fail_retry
+        return model
+
+    mocker.patch.object(registry, "_model_initialiser", side_effect=initialise_retry)
     with pytest.raises(MLServerError) as failure:
         await handlers.load(settings.name)
     assert str(failure.value) == retry_error
@@ -709,24 +716,50 @@ def abandoned_load(model_repository, sum_model_settings, mocker):
         entered = asyncio.get_running_loop().create_future()
         release = asyncio.Event()
 
-        async def prepare(model):
-            entered.set_result(model)
-            await release.wait()
-            if isinstance(outcome, BaseException):
-                raise outcome
-            return outcome
+        owner = registry._models.get(sum_model_settings.name, registry)
+        initialiser = owner._model_initialiser
+
+        def initialise(model_settings):
+            model = initialiser(model_settings)
+
+            async def prepare():
+                entered.set_result(model)
+                await release.wait()
+                if isinstance(outcome, BaseException):
+                    raise outcome
+                return outcome
+
+            model.load = prepare
+            return model
 
         registry._model_operation_timeout = 0.1
-        with patch.object(sum_model_settings.implementation, "load", prepare):
+        with patch.object(owner, "_model_initialiser", side_effect=initialise):
             operation = asyncio.create_task(
                 registry.load(sum_model_settings.model_copy(deep=True))
             )
             try:
-                candidate = await entered
+                done, _ = await asyncio.wait(
+                    (entered, operation),
+                    timeout=5,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    raise asyncio.TimeoutError(
+                        "load neither entered preparation nor completed"
+                    )
+                if operation in done and not entered.done():
+                    # Surface an early load failure instead of waiting for a
+                    # barrier that the failed operation could never reach.
+                    await operation
+                    raise AssertionError(
+                        "load completed before the retained preparation started"
+                    )
+                candidate = await asyncio.wait_for(asyncio.shield(entered), 5)
                 with pytest.raises(asyncio.TimeoutError):
-                    await asyncio.shield(operation)
+                    await asyncio.wait_for(asyncio.shield(operation), 5)
             except BaseException:
                 release.set()
+                await asyncio.gather(operation, return_exceptions=True)
                 raise
         if cleanup_error:
             mocker.patch.object(candidate, "unload", side_effect=cleanup_error)
@@ -769,12 +802,20 @@ async def test_index_after_abandoned_preparation(
                 "returned False" if outcome is False else str(outcome)
             ) in caplog.text
 
-        async def prepare_retry(model):
+        async def prepare_retry():
             assert (await index())[key] == (State.LOADING, "")
             assert registry.has_load_failure(requested) is failed
             return True
 
-        mocker.patch.object(requested.implementation, "load", prepare_retry)
+        single = registry._models[requested.name]
+        initialiser = single._model_initialiser
+
+        def initialise_retry(settings):
+            model = initialiser(settings)
+            model.load = prepare_retry
+            return model
+
+        mocker.patch.object(single, "_model_initialiser", side_effect=initialise_retry)
         current = await registry.load(requested)
         assert current is not candidate
         assert await registry.get_model(*key) is current
@@ -784,14 +825,23 @@ async def test_index_after_abandoned_preparation(
 
 @pytest.mark.parametrize("previous_failure", [False, True])
 async def test_catalog_removal_invalidates_abandoned_load(
-    abandoned_load, previous_failure
+    abandoned_load, previous_failure, mocker
 ):
     registry, catalog, index, start = abandoned_load
     requested = catalog[0]
     key = requested.name, requested.version
     async with asyncio.timeout(10):
         if previous_failure:
-            with patch.object(requested.implementation, "load", return_value=False):
+            initialiser = registry._model_initialiser
+
+            def initialise_false(model_settings):
+                model = initialiser(model_settings)
+                model.load = mocker.AsyncMock(return_value=False)
+                return model
+
+            with patch.object(
+                registry, "_model_initialiser", side_effect=initialise_false
+            ):
                 with pytest.raises(ModelLoadError, match="returned False"):
                     await registry.load(requested)
             assert (await index())[key] == (State.UNAVAILABLE, FAILED_LOAD_REASON)
@@ -899,27 +949,38 @@ async def test_redirected_retry_clears_requested_failure(abandoned_load, mocker)
     redirected.parameters.version = "2"
     catalog.append(redirected)
 
-    _, release, cleanup = await start(False)
-    release.set()
-    await asyncio.shield(cleanup)
-    assert registry.has_load_failure(requested)
+    async with asyncio.timeout(10):
+        _, release, cleanup = await start(False)
+        release.set()
+        await asyncio.shield(cleanup)
+        assert registry.has_load_failure(requested)
 
-    async def change_version(model):
-        model.settings.parameters.version = redirected.version
-        return model
+        async def change_version(model):
+            model.settings.parameters.version = redirected.version
+            return model
 
-    registry._on_model_load.append(change_version)
-    try:
-        mocker.patch.object(requested.implementation, "load", return_value=True)
+        registry._on_model_load.append(change_version)
+        try:
+            single = registry._models[requested.name]
+            initialiser = single._model_initialiser
 
-        current = await registry.load(requested.model_copy(deep=True))
+            def initialise_retry(settings):
+                model = initialiser(settings)
+                model.load = mocker.AsyncMock(return_value=True)
+                return model
 
-        assert current.version == redirected.version
-        assert not registry.has_load_failure(requested)
-        assert await index() == {
-            (requested.name, requested.version): (State.UNAVAILABLE, ""),
-            (redirected.name, redirected.version): (State.READY, ""),
-        }
-    finally:
-        registry._on_model_load.remove(change_version)
-        await registry.unload(requested.name)
+            mocker.patch.object(
+                single, "_model_initialiser", side_effect=initialise_retry
+            )
+
+            current = await registry.load(requested.model_copy(deep=True))
+
+            assert current.version == redirected.version
+            assert not registry.has_load_failure(requested)
+            assert await index() == {
+                (requested.name, requested.version): (State.UNAVAILABLE, ""),
+                (redirected.name, redirected.version): (State.READY, ""),
+            }
+        finally:
+            registry._on_model_load.remove(change_version)
+            await registry.unload(requested.name)

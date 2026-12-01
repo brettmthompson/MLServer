@@ -39,10 +39,24 @@ class ModelResponseMessage(Message):
     exception: Exception | CancelledError | None = None
 
 
+class ModelLoadSettlementMessage(Message):
+    """Internal settlement for a worker load that outlived its reply."""
+
+    model_config = ConfigDict(
+        arbitrary_types_allowed=True,
+    )
+
+    exception: Exception | CancelledError | None = None
+    interrupted: bool = False
+
+
 class ModelUpdateMessage(Message):
     update_type: ModelUpdateType
     serialised_model_settings: str
     rollback: bool = False
+    # The normal response ID is rewritten per worker. This private correlation
+    # remains the broadcast ID for a deferred worker-load settlement.
+    settlement_id: str | None = None
 
     def __init__(self, *args, **kwargs):
         model_settings = kwargs.pop("model_settings", None)

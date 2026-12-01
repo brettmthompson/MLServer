@@ -10,11 +10,15 @@ from mlserver.model import MLModel
 from mlserver.settings import Settings, ModelSettings
 from mlserver.types import InferenceRequest
 from mlserver.codecs import NumpyCodec, StringCodec
-from mlserver.parallel.pool import InferencePool, WorkerRegistry
+from mlserver.parallel.pool import (
+    InferencePool,
+    WorkerRegistry,
+    _RecoveryObservers,
+)
 from mlserver.parallel.dispatcher import DispatchUpdateSettlement
-from mlserver.parallel.errors import WorkerError
+from mlserver.parallel.errors import NoWorkersAvailable, WorkerError
 from mlserver.parallel.messages import ModelUpdateMessage, ModelUpdateType
-from mlserver.registry import _ModelLoadHook, _model_load_hook
+from mlserver.registry import _LoadOutcome, _ModelLoadHook, _model_load_hook
 from mlserver.parallel.worker import Worker
 from mlserver.parallel.errors import InferencePoolUnavailable
 
@@ -557,7 +561,9 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         dispatch_started.set()
         try:
             await release_dispatch.wait()
-            return DispatchUpdateSettlement([], late_load_failure=late_failure)
+            return DispatchUpdateSettlement(
+                [], load_outcome=_LoadOutcome(error=late_failure)
+            )
         finally:
             dispatch_finished.set()
 
@@ -565,7 +571,12 @@ async def test_cancelled_load_observes_late_dispatch_failure(
     dispatcher.dispatch_update = controlled_dispatch
     inference_pool = object.__new__(InferencePool)
     inference_pool._owned_dispatcher = dispatcher
-    mocker.patch.object(inference_pool, "_begin_recovery")
+    recovery_observers = []
+
+    def begin_recovery(_dispatch, _message, observers=None):
+        recovery_observers.append(observers)
+
+    mocker.patch.object(inference_pool, "_begin_recovery", side_effect=begin_recovery)
 
     hook = _ModelLoadHook(asyncio.current_task())
     token = _model_load_hook.set(hook)
@@ -580,7 +591,7 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         await dispatch_started.wait()
 
         dispatch_task.cancel()
-        with pytest.raises(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError) as cancellation:
             await dispatch_task
 
         observed = []
@@ -590,17 +601,168 @@ async def test_cancelled_load_observes_late_dispatch_failure(
             observed.append(error)
             observed_event.set()
 
-        observe = next(iter(hook.settlements.values()))
+        observe = hook.settlements.get(cancellation.value)
+        assert observe is not None
         observe(record)
         release_dispatch.set()
-        await asyncio.wait_for(observed_event.wait(), timeout=1)
+        await asyncio.wait_for(dispatch_finished.wait(), timeout=1)
+        assert len(recovery_observers) == 1
+        assert recovery_observers[0] is not None
+        assert len(recovery_observers[0]) == 1
+        recovery_observers[0][0](_LoadOutcome(error=late_failure))
+        await asyncio.wait_for(observed_event.wait(), timeout=5)
 
-        assert observed == [late_failure]
+        assert len(observed) == 1
+        assert observed[0].error is late_failure
+        assert not observed[0].interrupted
     finally:
         release_dispatch.set()
         if dispatch_started.is_set():
-            await asyncio.wait_for(dispatch_finished.wait(), timeout=1)
+            await asyncio.wait_for(dispatch_finished.wait(), timeout=5)
         _model_load_hook.reset(token)
+
+
+async def test_recovery_forwards_load_outcome_after_rollback(
+    sum_model: MLModel, mocker
+):
+    late_failure = WorkerError(ValueError("late load failed"))
+    outcome = _LoadOutcome(error=late_failure)
+    dispatch = asyncio.get_running_loop().create_future()
+    dispatch.set_result(DispatchUpdateSettlement([], load_outcome=outcome))
+    rollback = mocker.AsyncMock(return_value=DispatchUpdateSettlement([]))
+
+    inference_pool = object.__new__(InferencePool)
+    inference_pool._closing = False
+    inference_pool._recovery_task = asyncio.current_task()
+    inference_pool._quarantined_workers = {}
+    inference_pool._workers = {}
+    inference_pool._owned_dispatcher = Mock(dispatch_update=rollback)
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load,
+        model_settings=sum_model.settings,
+    )
+    observed: list[_LoadOutcome | None] = []
+    observers = _RecoveryObservers()
+    observers.append(observed.append)
+
+    await inference_pool._recover_update(dispatch, message, observers)
+
+    assert observed == [outcome]
+    rollback.assert_awaited_once()
+
+
+async def test_recovery_preserves_confirmed_failure_over_late_success(
+    sum_model: MLModel, mocker
+):
+    confirmed = _LoadOutcome(error=WorkerError(ValueError("load failed")))
+    dispatch = asyncio.get_running_loop().create_future()
+    dispatch.set_result(
+        DispatchUpdateSettlement([], load_outcome=confirmed, deferred_loads=1)
+    )
+    rollback = mocker.AsyncMock(return_value=DispatchUpdateSettlement([]))
+
+    inference_pool = object.__new__(InferencePool)
+    inference_pool._closing = False
+    inference_pool._recovery_task = asyncio.current_task()
+    inference_pool._quarantined_workers = {}
+    inference_pool._workers = {}
+    inference_pool._owned_dispatcher = Mock(dispatch_update=rollback)
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load,
+        model_settings=sum_model.settings,
+    )
+    observed: list[_LoadOutcome | None] = []
+    observers = _RecoveryObservers()
+    observers.append(observed.append)
+
+    await inference_pool._recover_update(dispatch, message, observers)
+    assert observed == []
+
+    observers.settle_late(_LoadOutcome())
+
+    assert observed == [confirmed]
+    rollback.assert_awaited_once()
+
+
+async def test_recover_prepared_uses_dispatch_settlement(sum_model: MLModel, mocker):
+    inference_pool = object.__new__(InferencePool)
+    captured = {}
+
+    def begin_recovery(dispatch, message, observers=None):
+        captured["dispatch"] = dispatch
+        captured["message"] = message
+        captured["observers"] = observers
+
+    mocker.patch.object(inference_pool, "_begin_recovery", side_effect=begin_recovery)
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load,
+        model_settings=sum_model.settings,
+    )
+
+    inference_pool._recover_prepared(message)
+
+    settlement = captured["dispatch"].result()
+    assert isinstance(settlement, DispatchUpdateSettlement)
+    assert settlement.successes == []
+    assert settlement.primary_error is None
+    assert settlement.load_outcome is None
+    assert captured["message"] is message
+    assert captured["observers"] is None
+
+
+async def test_interrupted_load_preserves_primary_error_without_failure_marker(
+    sum_model: MLModel, mocker
+):
+    primary = NoWorkersAvailable()
+    dispatcher = Mock(
+        dispatch_update=mocker.AsyncMock(
+            return_value=DispatchUpdateSettlement(
+                [], primary_error=primary, load_outcome=_LoadOutcome(interrupted=True)
+            )
+        )
+    )
+    inference_pool = object.__new__(InferencePool)
+    inference_pool._owned_dispatcher = dispatcher
+    mocker.patch.object(inference_pool, "_begin_recovery")
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load,
+        model_settings=sum_model.settings,
+    )
+
+    with pytest.raises(NoWorkersAvailable) as raised:
+        await inference_pool._dispatch_owned(message, sum_model)
+
+    assert raised.value is primary
+    assert getattr(primary, "_interrupted") is True
+
+
+async def test_confirmed_worker_failure_overrides_interrupted_primary(
+    sum_model: MLModel, mocker
+):
+    interrupted = WorkerError(TimeoutError(), deadline_expired=True)
+    confirmed = WorkerError(ValueError("runtime load failed"))
+    dispatcher = Mock(
+        dispatch_update=mocker.AsyncMock(
+            return_value=DispatchUpdateSettlement(
+                [],
+                primary_error=interrupted,
+                load_outcome=_LoadOutcome(error=confirmed),
+            )
+        )
+    )
+    inference_pool = object.__new__(InferencePool)
+    inference_pool._owned_dispatcher = dispatcher
+    mocker.patch.object(inference_pool, "_begin_recovery")
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load,
+        model_settings=sum_model.settings,
+    )
+
+    with pytest.raises(WorkerError) as raised:
+        await inference_pool._dispatch_owned(message, sum_model)
+
+    assert raised.value is interrupted
+    assert getattr(interrupted, "_interrupted") is False
 
 
 async def test_reload_cancellation_settles_and_preserves_pending_state(

@@ -18,8 +18,23 @@ from .settings import ModelSettings, DEFAULT_MODEL_OPERATION_TIMEOUT
 from .metrics.context import MODEL_NAME_LABEL, MODEL_VERSION_LABEL
 from mlserver.errors import ModelLoadError, ModelUnloadError
 
-_LoadObserver = Callable[[BaseException | None], None]
+
+@dataclass(frozen=True)
+class _LoadOutcome:
+    """Settlement of one accepted model load.
+
+    ``interrupted`` means the operation ended without confirming a runtime
+    load result (for example, an MLServer deadline or worker stop). Such an
+    outcome must not create an initial-load failure diagnostic.
+    """
+
+    error: BaseException | None = None
+    interrupted: bool = False
+
+
+_LoadObserver = Callable[[_LoadOutcome | None], None]
 _ObserveWorkerLoad = Callable[[_LoadObserver], None]
+_LoadSettlementRegistered = Callable[[], None]
 
 
 @dataclass
@@ -35,6 +50,22 @@ class _ModelLoadHook:
 _model_load_hook: ContextVar[_ModelLoadHook | None] = ContextVar(
     "model_load_hook", default=None
 )
+
+
+@dataclass(eq=False)
+class _InitialLoadAttempt:
+    """Internal ownership token for one non-parallel initial load attempt."""
+
+    version: str
+
+
+@dataclass
+class _InitialLoadState:
+    """Pending attempts and diagnostic authority for one model/version."""
+
+    current: _InitialLoadAttempt | None = None
+    pending: set[_InitialLoadAttempt] = field(default_factory=set)
+
 
 ModelInitialiser = Callable[[ModelSettings], MLModel]
 ModelRegistryHook = Callable[[MLModel], Awaitable[MLModel]]
@@ -127,9 +158,12 @@ class SingleModelRegistry:
     ):
         # Recorded failures survive removal of an empty single-model registry.
         self._load_failures = load_failures if load_failures is not None else set()
-        # One initial load per name can own preparation at a time. Its original
-        # key object identifies the attempt even if a hook changes the version.
-        self._initial_load: tuple[str, str] | None = None
+        # Keep every accepted initial-load owner until its preparation settles.
+        # Each requested version has one state whose current token controls
+        # diagnostics; older tokens remain owned in ``pending`` until they
+        # settle, even after a retry or catalog removal supersedes them. The
+        # registry name supplies the model portion of shared failure keys.
+        self._initial_loads: dict[str, _InitialLoadState] = {}
         self._operation_lock = asyncio.Lock()
         self._versions: dict[str, MLModel] = {}
         self._pending_reload: dict[str, MLModel] = {}
@@ -208,7 +242,12 @@ class SingleModelRegistry:
     @with_operation_lock(lambda self, *args, **kwargs: self._operation_lock)
     @defer_cancellation(lambda self, *args, **kwargs: self._model_operation_timeout)
     async def load(
-        self, model_settings: ModelSettings, parallel: bool = False
+        self,
+        model_settings: ModelSettings,
+        parallel: bool = False,
+        *,
+        on_settlement: _LoadObserver | None = None,
+        on_settlement_registered: _LoadSettlementRegistered | None = None,
     ) -> MLModel:
         """
         Load or reload a model version.
@@ -227,8 +266,7 @@ class SingleModelRegistry:
         previous_loaded_model = self._find_exact_version(version)
         attempt = None
         if previous_loaded_model is None and not parallel:
-            attempt = (self._name, version or "")
-        self._initial_load = attempt
+            attempt = self._begin_initial_load(version or "")
 
         with model_context(model_settings):
             try:
@@ -240,10 +278,19 @@ class SingleModelRegistry:
                     else model_settings
                 )
                 new_model = await self._load_model(
-                    new_model, previous_loaded_model is not None, attempt
+                    new_model,
+                    previous_loaded_model is not None,
+                    attempt,
+                    on_settlement,
+                    on_settlement_registered,
                 )
-            except Exception:
-                self._finish_initial_load(attempt, failed=True)
+            except Exception as error:
+                # Worker deadlines are represented by WorkerError without a
+                # confirmed runtime result. Preserve the primary exception,
+                # but do not turn that uncertainty into a load diagnostic.
+                self._finish_initial_load(
+                    attempt, failed=not getattr(error, "_interrupted", False)
+                )
                 raise
             self._finish_initial_load(attempt, failed=False)
             # Workers stage replacement publication until the main process
@@ -257,7 +304,7 @@ class SingleModelRegistry:
         self,
         model: MLModel,
         previous: MLModel | None,
-        attempt: tuple[str, str] | None,
+        attempt: _InitialLoadAttempt | None,
     ) -> None:
         # A hook can redirect preparation to another committed version. Both
         # displaced instances stay owned, even if the first cleanup times out.
@@ -278,7 +325,7 @@ class SingleModelRegistry:
         # A load hook may publish a different version than the one requested.
         # Clear both keys only after the replacement has been committed.
         if attempt is not None:
-            self._load_failures.discard(attempt)
+            self._load_failures.discard((self._name, attempt.version))
         self._load_failures.discard((self._name, model.version or ""))
         cleanup = [self._start_cleanup(old) for old in retired]
         results = await asyncio.gather(
@@ -289,36 +336,89 @@ class SingleModelRegistry:
                 raise result
 
     def _finish_initial_load(
-        self, attempt: tuple[str, str] | None, *, failed: bool
+        self, attempt: _InitialLoadAttempt | None, *, failed: bool
     ) -> None:
-        # Catalog removal or a subsequent attempt can invalidate this observer.
-        if attempt is not None and self._initial_load is attempt:
+        if attempt is None:
+            return
+
+        state = self._initial_loads.get(attempt.version)
+        if state is None or attempt not in state.pending:
+            return
+
+        if state.current is attempt:
             if failed:
-                self._load_failures.add(attempt)
-            self._initial_load = None
+                self._load_failures.add((self._name, attempt.version))
+            state.current = None
+
+        state.pending.remove(attempt)
+        if not state.pending:
+            self._initial_loads.pop(attempt.version, None)
+
+    def _begin_initial_load(self, version: str) -> _InitialLoadAttempt:
+        state = self._initial_loads.setdefault(version, _InitialLoadState())
+        # A retry supersedes the diagnostic authority of an older attempt, but
+        # does not release its preparation ownership prematurely.
+        attempt = _InitialLoadAttempt(version)
+        state.current = attempt
+        state.pending.add(attempt)
+        return attempt
+
+    def _invalidate_initial_load(self, version: str) -> None:
+        state = self._initial_loads.get(version)
+        if state is not None:
+            # All pending attempts remain owned until settlement, but none may
+            # publish a diagnostic after the catalog entry was removed.
+            state.current = None
+
+    def _forget_missing_initial_loads(self, present: set[tuple[str, str]]) -> None:
+        for version in list(self._initial_loads):
+            if (self._name, version) not in present:
+                self._invalidate_initial_load(version)
 
     def _abandoned_preparation_done(
-        self, attempt: tuple[str, str] | None, model_msg: str, task: asyncio.Task[bool]
+        self,
+        attempt: _InitialLoadAttempt | None,
+        model_msg: str,
+        task: asyncio.Task[bool],
+        on_settlement: _LoadObserver | None = None,
     ) -> None:
-        error = None
-        if not task.cancelled():
+        if task.cancelled():
+            outcome = _LoadOutcome(interrupted=True)
+        else:
             error = task.exception()
             if error is None and not task.result():
                 error = ModelLoadError(f"Model load returned False for {model_msg}.")
-        self._abandoned_load_settled(attempt, model_msg, error)
+            outcome = _LoadOutcome(error=error)
+        self._abandoned_load_settled(attempt, model_msg, outcome, on_settlement)
 
     def _abandoned_load_settled(
         self,
-        attempt: tuple[str, str] | None,
+        attempt: _InitialLoadAttempt | None,
         model_msg: str,
-        error: BaseException | None,
+        outcome: _LoadOutcome | None,
+        on_settlement: _LoadObserver | None = None,
     ) -> None:
-        self._finish_initial_load(attempt, failed=error is not None)
-        if error is not None:
-            logger.error("Abandoned load of %s failed.", model_msg, exc_info=error)
+        if on_settlement is not None:
+            on_settlement(outcome)
+        failed = (
+            outcome is not None
+            and outcome.error is not None
+            and not outcome.interrupted
+        )
+        self._finish_initial_load(attempt, failed=failed)
+        if failed:
+            assert outcome is not None and outcome.error is not None
+            logger.error(
+                "Abandoned load of %s failed.", model_msg, exc_info=outcome.error
+            )
 
     async def _load_model(
-        self, model: MLModel, reload: bool, attempt: tuple[str, str] | None
+        self,
+        model: MLModel,
+        reload: bool,
+        attempt: _InitialLoadAttempt | None,
+        on_settlement: _LoadObserver | None = None,
+        on_settlement_registered: _LoadSettlementRegistered | None = None,
     ):
         model_msg = f"model '{model.name}'"
         version = _get_version(model.settings) or ""
@@ -384,10 +484,17 @@ class SingleModelRegistry:
         except (Exception, asyncio.CancelledError) as load_error:
             if isinstance(load_error, asyncio.CancelledError):
                 if preparation is not None:
+                    if on_settlement_registered is not None:
+                        on_settlement_registered()
                     # Observe the exact retained preparation even if its cleanup
                     # waiter is later cancelled or retried.
                     preparation.add_done_callback(
-                        partial(self._abandoned_preparation_done, attempt, model_msg)
+                        partial(
+                            self._abandoned_preparation_done,
+                            attempt,
+                            model_msg,
+                            on_settlement=on_settlement,
+                        )
                     )
                 elif observe_worker_load is not None:
                     observe_worker_load(
@@ -746,6 +853,8 @@ class SingleModelRegistry:
             self._clear_default()
 
     def empty(self) -> bool:
+        if self._initial_loads:
+            return False
         if self._cleanup_tasks:
             return False
         if self._versions:
@@ -792,6 +901,8 @@ class MultiModelRegistry:
         parallel: bool = False,
         *,
         _on_cancel: Callable[[], None] | None = None,
+        _on_settlement: _LoadObserver | None = None,
+        _on_settlement_registered: _LoadSettlementRegistered | None = None,
     ) -> MLModel:
         """
         Load or reload a model. Lazily creates a :class:`SingleModelRegistry`
@@ -813,7 +924,10 @@ class MultiModelRegistry:
             )
         try:
             return await self._models[model_settings.name].load(
-                model_settings, parallel
+                model_settings,
+                parallel,
+                on_settlement=_on_settlement,
+                on_settlement_registered=_on_settlement_registered,
             )
         except (Exception, asyncio.CancelledError) as error:
             # Clean up the single model registry on load failure if empty
@@ -899,18 +1013,18 @@ class MultiModelRegistry:
     def forget_missing_load_failures(
         self, catalog: Sequence[ModelSettings], name: str | None = None
     ) -> None:
-        registries = (
+        registry_candidates = (
             self._models.values() if name is None else (self._models.get(name),)
         )
-        pending = [
-            r for r in registries if r is not None and r._initial_load is not None
-        ]
-        if not self._load_failures and not pending:
+        registries: list[SingleModelRegistry] = []
+        for registry in registry_candidates:
+            if registry is not None:
+                registries.append(registry)
+        if not self._load_failures and not any(r._initial_loads for r in registries):
             return
         present = {(model.name, model.version or "") for model in catalog}
-        for registry in pending:
-            if registry._initial_load not in present:
-                registry._initial_load = None
+        for registry in registries:
+            registry._forget_missing_initial_loads(present)
         for key in self._load_failures - present:
             if name is None or key[0] == name:
                 self._load_failures.remove(key)

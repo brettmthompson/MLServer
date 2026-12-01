@@ -1,6 +1,8 @@
 import asyncio
+import os
 import random
 import string
+from pathlib import Path
 from typing import List
 
 import numpy as np
@@ -111,6 +113,18 @@ class ErrorModel(MLModel):
 
     async def load(self) -> bool:
         if self._settings.parameters:
+            barrier = (self._settings.parameters.extra or {}).get(
+                "runtime_load_barrier"
+            )
+            if barrier:
+                path = Path(barrier)
+                (path / f"runtime-entered-{os.getpid()}").touch()
+                while not (path / f"runtime-release-{os.getpid()}").exists():
+                    await asyncio.sleep(0.01)
+
+            if getattr(self._settings.parameters, "load_cancelled", False):
+                raise asyncio.CancelledError()
+
             load_error = getattr(self._settings.parameters, "load_error", False)
             if load_error:
                 raise MLServerError(self.error_message)

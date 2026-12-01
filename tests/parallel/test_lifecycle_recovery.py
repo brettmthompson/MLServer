@@ -11,7 +11,7 @@ from mlserver.handlers.model_repository import ModelRepositoryHandlers
 from mlserver.parallel.errors import NoWorkersAvailable
 from mlserver.parallel.dispatcher import DispatchUpdateSettlement
 from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.messages import ModelRequestMessage
+from mlserver.parallel.messages import ModelRequestMessage, ModelUpdateType
 from mlserver.registry import MultiModelRegistry
 from mlserver.settings import ModelSettings, ModelParameters
 from mlserver.types import RepositoryIndexRequest, State
@@ -71,6 +71,34 @@ async def controlled_worker_load(model):
 async def wait_until(predicate):
     while not predicate():
         await asyncio.sleep(0.01)
+
+
+async def wait_for_entry_or_operation(
+    predicate, operation: asyncio.Task, timeout: float
+) -> None:
+    """Require worker entry before the operation can reach its deadline."""
+    entry = asyncio.create_task(wait_until(predicate))
+    try:
+        done, _ = await asyncio.wait(
+            (entry, operation),
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not done:
+            raise asyncio.TimeoutError("worker did not enter before the watchdog")
+        if operation in done and not entry.done():
+            try:
+                operation.result()
+            except BaseException as error:
+                raise AssertionError(
+                    "frontend operation completed before worker entry"
+                ) from error
+            raise AssertionError("frontend operation completed before worker entry")
+        await entry
+    finally:
+        if not entry.done():
+            entry.cancel()
+            await asyncio.gather(entry, return_exceptions=True)
 
 
 @pytest.mark.parametrize("transport", ["queue", "zmq"])
@@ -280,9 +308,16 @@ async def test_abandoned_worker_load_index_reason(
         operation = None
         try:
             original = await registry.load(sum_model_settings)
-            registry._model_operation_timeout = 0.5
+            # The pool is warmed above.  The short value is the frontend
+            # deadline under test; the worker keeps its independently configured
+            # deadline and settles later during recovery.
+            registry._model_operation_timeout = 1
             operation = asyncio.create_task(registry.load(candidate))
-            await asyncio.wait_for(wait_until((tmp_path / f"entered-{pid}").exists), 5)
+            await wait_for_entry_or_operation(
+                (tmp_path / f"entered-{pid}").exists,
+                operation,
+                10,
+            )
             with pytest.raises(asyncio.TimeoutError):
                 await asyncio.shield(operation)
             assert (await index())[candidate.version] == (State.UNAVAILABLE, "")
@@ -336,6 +371,187 @@ async def test_abandoned_worker_load_index_reason(
             if operation is not None:
                 await asyncio.gather(operation, return_exceptions=True)
             await pool.close()
+
+
+@pytest.mark.parametrize("transport", ["queue", "zmq"])
+@pytest.mark.parametrize(
+    "outcome", ["exception", "runtime-timeout", "false", "success", "cancelled"]
+)
+async def test_worker_deadline_forwards_late_runtime_settlement(
+    settings,
+    sum_model_settings,
+    model_repository,
+    tmp_path,
+    mocker,
+    transport,
+    outcome,
+):
+    """A worker-owned load reports its final result after its deadline."""
+    if transport == "zmq":
+        pytest.importorskip("zmq")
+    settings.parallel_workers = 1
+    settings.parallel_inference_transport = transport
+    # The worker deadline must expire while the real ErrorModel.load task is
+    # held. The frontend deadline below is shorter and returns first.
+    settings.model_operation_timeout = 8
+    pool = InferencePool(settings)
+    registry = MultiModelRegistry(
+        on_model_load=[pool.load_model],
+        on_model_unload=[pool.unload_model],
+        model_operation_timeout=15,
+    )
+    candidate = ModelSettings(
+        name=sum_model_settings.name,
+        implementation=ErrorModel,
+        parameters=ModelParameters(
+            version="late-worker",
+            extra={"runtime_load_barrier": str(tmp_path)},
+            load_error=outcome == "exception",
+            load_timeout=outcome == "runtime-timeout",
+            load_returns_false=outcome == "false",
+            load_cancelled=outcome == "cancelled",
+        ),
+    )
+    catalog = [sum_model_settings, candidate]
+    mocker.patch.object(model_repository, "list", return_value=catalog)
+    repository = ModelRepositoryHandlers(model_repository, registry)
+
+    async def index():
+        return {
+            item.version: (item.state, item.reason)
+            for item in await repository.index(RepositoryIndexRequest())
+        }
+
+    worker_pids = []
+    operation = None
+    dispatch_settled = asyncio.Event()
+    late_settled = asyncio.Event()
+    worker_settlements = []
+    late_outcomes = []
+    dispatch_update = None
+
+    async def observe_dispatch(message):
+        settlement = await dispatch_update(message)
+        if (
+            message.update_type == ModelUpdateType.Load
+            and message.model_settings.version == candidate.version
+        ):
+            worker_settlements.append(settlement)
+            dispatch_settled.set()
+        return settlement
+
+    async def wait_for_index(expected):
+        while (await index())[candidate.version] != expected:
+            await asyncio.sleep(0.01)
+
+    async with asyncio.timeout(90):
+        try:
+            await pool.start()
+            worker_pids = list(pool._workers)
+            # Warm the pool before observing the candidate settlement.  The
+            # initial load is ordinary setup and must not be included in the
+            # deferred-settlement assertions below.
+            original = await registry.load(sum_model_settings)
+            dispatch_update = pool._dispatcher.dispatch_update
+            mocker.patch.object(
+                pool._dispatcher, "dispatch_update", side_effect=observe_dispatch
+            )
+
+            register_settlement = pool._dispatcher.register_load_settlement
+
+            def observe_settlement(settlement_id, callback):
+                def on_settled(outcome):
+                    late_outcomes.append(outcome)
+                    late_settled.set()
+                    callback(outcome)
+
+                register_settlement(settlement_id, on_settled)
+
+            mocker.patch.object(
+                pool._dispatcher,
+                "register_load_settlement",
+                side_effect=observe_settlement,
+            )
+            # Leave enough margin for worker entry under CI scheduling load;
+            # the worker deadline remains later than this frontend deadline.
+            registry._model_operation_timeout = 3
+            operation = asyncio.create_task(registry.load(candidate))
+            await wait_for_entry_or_operation(
+                lambda: len(list(tmp_path.glob("runtime-entered-*"))) == 1,
+                operation,
+                10,
+            )
+
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.shield(operation)
+            assert (await index())[candidate.version] == (State.UNAVAILABLE, "")
+
+            await asyncio.wait_for(
+                dispatch_settled.wait(),
+                10,
+            )
+            # The worker's own deadline has now produced the interrupted response;
+            # its retained ErrorModel.load task still owns the candidate.
+            assert len(worker_settlements) == 1
+            assert worker_settlements[0].deferred_loads == 1
+            assert worker_settlements[0].load_outcome is not None
+            assert worker_settlements[0].load_outcome.interrupted
+            for pid in worker_pids:
+                (tmp_path / f"runtime-release-{pid}").touch()
+            recovery_error = None
+            try:
+                await pool._settle_recovery()
+            except BaseException as error:
+                recovery_error = error
+
+            # A runtime cancellation leaves preparation ownership uncertain.
+            # Its cleanup diagnostic is separate from model-load failure
+            # bookkeeping and must remain observable.
+            if outcome == "cancelled":
+                assert recovery_error is not None
+                assert "Preparation was cancelled before settlement" in str(
+                    recovery_error
+                )
+            elif recovery_error is not None:
+                raise recovery_error
+
+            await asyncio.wait_for(late_settled.wait(), 10)
+            assert len(late_outcomes) == 1
+            late_outcome = late_outcomes[0]
+            if outcome in ("exception", "runtime-timeout", "false"):
+                assert late_outcome.error is not None
+                assert not late_outcome.interrupted
+            elif outcome == "cancelled":
+                assert late_outcome.error is None
+                assert late_outcome.interrupted
+            else:
+                assert late_outcome.error is None
+                assert not late_outcome.interrupted
+
+            expected_reason = (
+                ""
+                if outcome in ("success", "cancelled")
+                else (
+                    "Model failed to load. See the load response and server logs "
+                    "for details."
+                )
+            )
+            await asyncio.wait_for(
+                wait_for_index((State.UNAVAILABLE, expected_reason)),
+                10,
+            )
+            assert await registry.get_model(original.name, original.version) is original
+        finally:
+            for pid in worker_pids:
+                (tmp_path / f"runtime-release-{pid}").touch()
+            if operation is not None:
+                await asyncio.gather(operation, return_exceptions=True)
+            try:
+                await pool.close()
+            except BaseException as error:
+                if outcome != "cancelled":
+                    raise
+                assert "Preparation was cancelled before settlement" in str(error)
 
 
 @pytest.mark.parametrize("outcome", ["success", "failure", "death"])
