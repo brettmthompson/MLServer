@@ -752,6 +752,7 @@ class InferencePool:
                 self._dispatcher.configure_load_settlement(
                     message.id,
                     settlement.deferred_loads,
+                    settlement.deferred_workers,
                 )
             if settlement.primary_error is not None:
                 if (
@@ -826,15 +827,18 @@ class InferencePool:
             failed = error
             self._dispatcher.forget_load_settlement(message.id)
         try:
-            if self._closing:
-                return
             if message.update_type == ModelUpdateType.Load:
-                if isinstance(observers, _RecoveryObservers) and settlement is not None:
-                    observers.deferred_loads = settlement.deferred_loads
+                if settlement is not None:
+                    if isinstance(observers, _RecoveryObservers):
+                        observers.deferred_loads = settlement.deferred_loads
                     self._dispatcher.configure_load_settlement(
                         message.id,
                         settlement.deferred_loads,
+                        settlement.deferred_workers,
                     )
+            if self._closing:
+                return
+            if message.update_type == ModelUpdateType.Load:
                 # Settlement alone is insufficient: partial success may have left
                 # staged instances on some workers. Restore the old committed state
                 # with acknowledged cleanup before allowing any routing or replay.

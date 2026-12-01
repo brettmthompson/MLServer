@@ -48,6 +48,9 @@ class ModelLoadSettlementMessage(Message):
 
     exception: Exception | CancelledError | None = None
     interrupted: bool = False
+    # The parent uses this to retire a deferred obligation when a worker exits
+    # before it can send its final preparation result.
+    worker_pid: int | None = None
 
 
 class ModelUpdateMessage(Message):

@@ -51,33 +51,53 @@ class DispatchUpdateSettlement:
     primary_error: BaseException | None = None
     load_outcome: _LoadOutcome | None = None
     deferred_loads: int = 0
+    deferred_workers: set[int] = field(default_factory=set)
 
 
 @dataclass
 class _PendingLoadSettlement:
     callback: Callable[[_LoadOutcome], None]
     expected: int | None = None
+    expected_workers: set[int] | None = None
     outcomes: list[_LoadOutcome] = field(default_factory=list)
+    worker_outcomes: dict[int, _LoadOutcome] = field(default_factory=dict)
+    retired_workers: set[int] = field(default_factory=set)
 
     def add(self, message: ModelLoadSettlementMessage) -> bool:
         outcome = _LoadOutcome(
             error=message.exception,
             interrupted=message.interrupted,
         )
-        self.outcomes.append(outcome)
+        if message.worker_pid is None:
+            self.outcomes.append(outcome)
+        else:
+            self.worker_outcomes[message.worker_pid] = outcome
+        return self.ready
+
+    def retire_worker(self, worker_pid: int) -> bool:
+        # The worker may exit before the dispatcher receives the aggregate
+        # response and configures the expected worker set. Retain the
+        # retirement so configuration can account for that obligation later.
+        self.retired_workers.add(worker_pid)
+        if self.expected_workers is None or worker_pid not in self.expected_workers:
+            return False
+        self.worker_outcomes.setdefault(worker_pid, _LoadOutcome(interrupted=True))
         return self.ready
 
     @property
     def ready(self) -> bool:
+        if self.expected_workers is not None:
+            return self.expected_workers.issubset(self.worker_outcomes)
         if self.expected is None:
             return False
         return len(self.outcomes) >= self.expected
 
     def aggregate(self) -> _LoadOutcome:
+        outcomes = list(self.worker_outcomes.values()) + self.outcomes
         confirmed = next(
             (
                 outcome
-                for outcome in self.outcomes
+                for outcome in outcomes
                 if outcome.error is not None and not outcome.interrupted
             ),
             None,
@@ -85,7 +105,7 @@ class _PendingLoadSettlement:
         if confirmed is not None:
             return confirmed
         interrupted = next(
-            (outcome for outcome in self.outcomes if outcome.interrupted), None
+            (outcome for outcome in outcomes if outcome.interrupted), None
         )
         if interrupted is not None:
             return interrupted
@@ -312,6 +332,8 @@ class Dispatcher:
 
         self._reset_round_robin()
         try:
+            if pid is not None:
+                self.retire_worker_load_settlements(pid)
             if self._transport is not None and pid is not None:
                 self._transport.forget_worker(worker, exit_code)
         finally:
@@ -382,6 +404,7 @@ class Dispatcher:
         self,
         settlement_id: str,
         expected: int,
+        workers: set[int] | None = None,
     ) -> None:
         pending = self._pending_load_settlements.get(settlement_id)
         if pending is None:
@@ -389,12 +412,42 @@ class Dispatcher:
         if expected <= 0:
             self._pending_load_settlements.pop(settlement_id, None)
             return
-        pending.expected = expected
+        if workers is not None:
+            pending.expected_workers = set(workers)
+            pending.worker_outcomes.update(
+                {
+                    worker_pid: _LoadOutcome(interrupted=True)
+                    for worker_pid in pending.retired_workers
+                    if worker_pid in pending.expected_workers
+                }
+            )
+        else:
+            pending.expected = expected
         if pending.ready:
             self._finish_load_settlement(settlement_id, pending)
 
+    def retire_worker_load_settlements(self, worker_pid: int) -> None:
+        """Retire deferred obligations owned by a worker that has exited."""
+        for settlement_id, pending in list(self._pending_load_settlements.items()):
+            if pending.retire_worker(worker_pid):
+                self._finish_load_settlement(settlement_id, pending)
+
     def forget_load_settlement(self, settlement_id: str) -> None:
         self._pending_load_settlements.pop(settlement_id, None)
+
+    def invalidate_load_settlements(self) -> None:
+        """Resolve pending observations as interrupted during terminal close."""
+        for settlement_id, pending in list(self._pending_load_settlements.items()):
+            if pending.expected_workers is not None:
+                pending.worker_outcomes.update(
+                    {
+                        worker_pid: _LoadOutcome(interrupted=True)
+                        for worker_pid in pending.expected_workers
+                    }
+                )
+            else:
+                pending.expected = len(pending.outcomes)
+            self._finish_load_settlement(settlement_id, pending)
 
     def _resolve_load_settlement(self, message: ModelLoadSettlementMessage) -> None:
         pending = self._pending_load_settlements.get(message.id)
@@ -460,10 +513,11 @@ class Dispatcher:
         """
         # Dispatch to all workers concurrently and wait for results
         # to ensure state is properly maintained
+        worker_items = list(self._workers.items())
         results = await asyncio.gather(
             *[
                 self.dispatch_update_to_worker(worker, model_update)
-                for worker in self._workers.values()
+                for _, worker in worker_items
             ],
             return_exceptions=True,
         )
@@ -483,6 +537,11 @@ class Dispatcher:
             for result in results
             if isinstance(result, WorkerError) and result._settlement_pending
         )
+        deferred_workers = {
+            worker_items[index][0]
+            for index, result in enumerate(results)
+            if isinstance(result, WorkerError) and result._settlement_pending
+        }
 
         # Preserve the first non-stop error for the owner to raise, while also
         # returning the complete load outcome for deferred cancellation handling.
@@ -492,6 +551,7 @@ class Dispatcher:
                 primary_error=non_stop,
                 load_outcome=load_outcome,
                 deferred_loads=deferred_loads,
+                deferred_workers=deferred_workers,
             )
         # If every worker stopped without returning a successful response, a
         # load cannot establish model state and must fail so the caller can
@@ -503,6 +563,7 @@ class Dispatcher:
                 primary_error=NoWorkersAvailable(),
                 load_outcome=load_outcome,
                 deferred_loads=deferred_loads,
+                deferred_workers=deferred_workers,
             )
 
         # If at least one result is a success, this means any workers that crashed
@@ -511,6 +572,7 @@ class Dispatcher:
             successes=cast(list[ModelResponseMessage], successes),
             load_outcome=load_outcome,
             deferred_loads=deferred_loads,
+            deferred_workers=deferred_workers,
         )
 
     @staticmethod
@@ -563,7 +625,7 @@ class Dispatcher:
 
     async def stop(self, timeout: float = 5):
         self._active = False
-        self._pending_load_settlements.clear()
+        self.invalidate_load_settlements()
         self._ready_workers.clear()
         self._reset_round_robin()
         # A worker killed while writing can leave a broken response queue.

@@ -291,6 +291,7 @@ class Worker(Process):
                     id=update.settlement_id or update.id,
                     exception=error,
                     interrupted=interrupted,
+                    worker_pid=self.pid,
                 )
             )
 

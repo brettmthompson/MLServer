@@ -14,7 +14,7 @@ from mlserver.errors import (
 from mlserver.registry import MultiModelRegistry, SingleModelRegistry, model_initialiser
 from mlserver.settings import ModelSettings, ModelParameters
 
-from .fixtures import SlowModel
+from .fixtures import SlowModel, SumModel
 
 
 def patch_model_load(mocker, registry, model_settings, load):
@@ -361,6 +361,24 @@ async def test_stale_initial_load_attempt_cannot_record_failure(
     assert not registry._initial_loads
 
 
+async def test_redirected_publication_revokes_stale_version_authority(
+    sum_model_settings: ModelSettings,
+):
+    registry = SingleModelRegistry(sum_model_settings)
+    stale = registry._begin_initial_load("2")
+    redirected = registry._begin_initial_load("1")
+    model_settings = sum_model_settings.model_copy(
+        deep=True, update={"parameters": ModelParameters(version="2")}
+    )
+    model = SumModel(model_settings)
+    registry._load_failures.add((sum_model_settings.name, "2"))
+
+    await registry._publish_model(model, None, redirected)
+    registry._finish_initial_load(stale, failed=True)
+
+    assert (sum_model_settings.name, "2") not in registry._load_failures
+
+
 async def test_missing_catalog_entry_invalidates_pending_initial_load(
     sum_model_settings: ModelSettings,
 ):
@@ -391,7 +409,10 @@ async def test_pending_initial_load_keeps_registry_attached(
     assert registry._models[sum_model_settings.name] is single
     registry.forget_missing_load_failures([])
     single._finish_initial_load(attempt, failed=True)
-    assert not registry.has_load_failure(sum_model_settings)
+    attempted_settings = sum_model_settings.model_copy(
+        deep=True, update={"parameters": ModelParameters(version="1")}
+    )
+    assert not registry.has_load_failure(attempted_settings)
 
     await registry.unload(sum_model_settings.name)
     assert sum_model_settings.name not in registry._models
@@ -438,6 +459,30 @@ async def test_load_error_with_cleanup_failure_preserves_original_error(
     # (unregister happens before cleanup hooks)
     with pytest.raises(ModelNotFound):
         await registry.get_model()
+
+
+async def test_interrupted_load_with_cleanup_failure_stays_uncertain(
+    sum_model_settings: ModelSettings,
+):
+    class InterruptedWorkerLoad(Exception):
+        _interrupted = True
+
+    async def interrupted_load(_model: MLModel) -> MLModel:
+        raise InterruptedWorkerLoad("worker deadline")
+
+    async def failing_unload(_model: MLModel) -> MLModel:
+        raise RuntimeError("cleanup failed")
+
+    registry = SingleModelRegistry(
+        sum_model_settings,
+        on_model_load=[interrupted_load],
+        on_model_unload=[failing_unload],
+    )
+
+    with pytest.raises(ModelLoadError):
+        await registry.load(sum_model_settings)
+
+    assert not registry._load_failures
 
 
 async def test_cancelled_load_settles_and_marks_model_ready(

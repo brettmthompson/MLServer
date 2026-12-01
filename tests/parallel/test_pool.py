@@ -557,26 +557,29 @@ async def test_cancelled_load_observes_late_dispatch_failure(
     release_dispatch = asyncio.Event()
     late_failure = WorkerError(ValueError("late load failed"))
 
-    async def controlled_dispatch(_message):
+    async def controlled_dispatch(message):
         dispatch_started.set()
         try:
-            await release_dispatch.wait()
-            return DispatchUpdateSettlement(
-                [], load_outcome=_LoadOutcome(error=late_failure)
-            )
+            if message.update_type == ModelUpdateType.Load:
+                await release_dispatch.wait()
+                return DispatchUpdateSettlement(
+                    [], load_outcome=_LoadOutcome(error=late_failure)
+                )
+            return DispatchUpdateSettlement([])
         finally:
             dispatch_finished.set()
 
     dispatcher = Mock()
     dispatcher.dispatch_update = controlled_dispatch
+    dispatcher._ready_workers = {}
+    dispatcher._reset_round_robin = Mock()
+    dispatcher.on_worker_ready = Mock()
     inference_pool = object.__new__(InferencePool)
     inference_pool._owned_dispatcher = dispatcher
-    recovery_observers = []
-
-    def begin_recovery(_dispatch, _message, observers=None):
-        recovery_observers.append(observers)
-
-    mocker.patch.object(inference_pool, "_begin_recovery", side_effect=begin_recovery)
+    inference_pool._closing = False
+    inference_pool._recovery_task = None
+    inference_pool._quarantined_workers = {}
+    inference_pool._workers = {}
 
     hook = _ModelLoadHook(asyncio.current_task())
     token = _model_load_hook.set(hook)
@@ -594,7 +597,7 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         with pytest.raises(asyncio.CancelledError) as cancellation:
             await dispatch_task
 
-        observed = []
+        observed: list[_LoadOutcome | None] = []
         observed_event = asyncio.Event()
 
         def record(error):
@@ -606,13 +609,11 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         observe(record)
         release_dispatch.set()
         await asyncio.wait_for(dispatch_finished.wait(), timeout=1)
-        assert len(recovery_observers) == 1
-        assert recovery_observers[0] is not None
-        assert len(recovery_observers[0]) == 1
-        recovery_observers[0][0](_LoadOutcome(error=late_failure))
+        await inference_pool._settle_recovery()
         await asyncio.wait_for(observed_event.wait(), timeout=5)
 
         assert len(observed) == 1
+        assert observed[0] is not None
         assert observed[0].error is late_failure
         assert not observed[0].interrupted
     finally:
@@ -649,6 +650,45 @@ async def test_recovery_forwards_load_outcome_after_rollback(
 
     assert observed == [outcome]
     rollback.assert_awaited_once()
+
+
+async def test_recovery_configures_deferred_settlement_before_pool_close(
+    sum_model: MLModel, mocker
+):
+    dispatch = asyncio.get_running_loop().create_future()
+    dispatch.set_result(
+        DispatchUpdateSettlement(
+            [],
+            load_outcome=_LoadOutcome(interrupted=True),
+            deferred_loads=1,
+            deferred_workers={123},
+        )
+    )
+    dispatcher = Mock()
+    inference_pool = object.__new__(InferencePool)
+    inference_pool._closing = True
+    inference_pool._recovery_task = asyncio.current_task()
+    inference_pool._quarantined_workers = {}
+    inference_pool._workers = {}
+    inference_pool._owned_dispatcher = dispatcher
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load,
+        model_settings=sum_model.settings,
+    )
+    observed: list[_LoadOutcome | None] = []
+    observers = _RecoveryObservers()
+    observers.append(observed.append)
+
+    await inference_pool._recover_update(dispatch, message, observers)
+
+    dispatcher.configure_load_settlement.assert_called_once_with(message.id, 1, {123})
+    assert observed == []
+
+    observers.settle_late(_LoadOutcome(error=WorkerError(ValueError("late failure"))))
+
+    assert len(observed) == 1
+    assert observed[0] is not None
+    assert not observed[0].interrupted
 
 
 async def test_recovery_preserves_confirmed_failure_over_late_success(

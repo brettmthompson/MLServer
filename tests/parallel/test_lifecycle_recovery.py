@@ -77,16 +77,9 @@ async def wait_for_entry_or_operation(
     predicate, operation: asyncio.Task, timeout: float
 ) -> None:
     """Require worker entry before the operation can reach its deadline."""
-    entry = asyncio.create_task(wait_until(predicate))
-    try:
-        done, _ = await asyncio.wait(
-            (entry, operation),
-            timeout=timeout,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        if not done:
-            raise asyncio.TimeoutError("worker did not enter before the watchdog")
-        if operation in done and not entry.done():
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not predicate():
+        if operation.done():
             try:
                 operation.result()
             except BaseException as error:
@@ -94,11 +87,22 @@ async def wait_for_entry_or_operation(
                     "frontend operation completed before worker entry"
                 ) from error
             raise AssertionError("frontend operation completed before worker entry")
-        await entry
-    finally:
-        if not entry.done():
-            entry.cancel()
-            await asyncio.gather(entry, return_exceptions=True)
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise asyncio.TimeoutError("worker did not enter before the watchdog")
+        await asyncio.sleep(min(0.01, remaining))
+
+    # The barrier is the ordering handshake: it is touched before the runtime
+    # load can proceed. Check the operation after observing that handshake so a
+    # completed-task set cannot hide the actual event order.
+    if operation.done():
+        try:
+            operation.result()
+        except BaseException as error:
+            raise AssertionError(
+                "frontend operation completed before worker entry"
+            ) from error
+        raise AssertionError("frontend operation completed before worker entry")
 
 
 @pytest.mark.parametrize("transport", ["queue", "zmq"])

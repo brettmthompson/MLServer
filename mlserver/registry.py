@@ -326,7 +326,13 @@ class SingleModelRegistry:
         # Clear both keys only after the replacement has been committed.
         if attempt is not None:
             self._load_failures.discard((self._name, attempt.version))
-        self._load_failures.discard((self._name, model.version or ""))
+        published_version = model.version or ""
+        self._load_failures.discard((self._name, published_version))
+        # A redirected publication supersedes any older diagnostic authority
+        # for the version it actually published. Keep those attempts owned so
+        # their cleanup can finish, but prevent a stale settlement from
+        # restoring a failure after this instance is later unloaded.
+        self._invalidate_initial_load(published_version)
         cleanup = [self._start_cleanup(old) for old in retired]
         results = await asyncio.gather(
             *(asyncio.shield(task) for task in cleanup), return_exceptions=True
@@ -482,6 +488,7 @@ class SingleModelRegistry:
             for hooked in hook_models:
                 hooked._load_complete()
         except (Exception, asyncio.CancelledError) as load_error:
+            interrupted = getattr(load_error, "_interrupted", False)
             if isinstance(load_error, asyncio.CancelledError):
                 if preparation is not None:
                     if on_settlement_registered is not None:
@@ -522,6 +529,11 @@ class SingleModelRegistry:
                     f"Model load and cleanup failed for {model_msg}"
                 )
                 failure.cleanup_error = cleanup_error
+                # Cleanup is a separate diagnostic. Preserve whether the
+                # primary load outcome was merely interrupted so this wrapper
+                # cannot turn uncertainty into a confirmed load failure.
+                if interrupted:
+                    setattr(failure, "_interrupted", True)
                 raise failure from load_error
             raise
 
