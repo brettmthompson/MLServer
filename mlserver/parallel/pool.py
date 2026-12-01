@@ -470,7 +470,7 @@ class InferencePool:
             assert worker.pid is not None
             if not worker.queues_retired:
                 self._closing_workers[id(worker)] = worker
-            self._dispatcher.on_worker_stop(worker, -1)
+            self._dispatcher.revoke_worker(worker, -1)
             return None
         return worker
 
@@ -484,7 +484,7 @@ class InferencePool:
         self._unstarted_workers.discard(worker)
         failures: list[BaseException] = []
         try:
-            self._dispatcher.on_worker_stop(worker, -1)
+            self._dispatcher.revoke_worker(worker, -1)
         except (Exception, asyncio.CancelledError) as error:
             failures.append(error)
         # Close joins accepted startup and sweeps these retained workers. If it
@@ -500,6 +500,11 @@ class InferencePool:
                     )
                 if worker.pid is not None and worker.exitcode is None:
                     raise RuntimeError(f"Worker {worker.pid} has not confirmed exit")
+                if worker.pid is not None:
+                    try:
+                        self._dispatcher.retire_worker_load_settlements(worker.pid)
+                    except (Exception, asyncio.CancelledError) as error:
+                        failures.append(error)
                 await worker.retire_queues(self._settings.parallel_workers_timeout)
             except (Exception, asyncio.CancelledError) as error:
                 failures.append(error)
@@ -706,11 +711,9 @@ class InferencePool:
             observers.settle_late(outcome)
 
         def register_observer(on_settled: _LoadObserver) -> None:
-            # Recovery owns the delivered update until both its load settlement
-            # and compensating rollback have completed. Register the observer
-            # before yielding to recovery, while also handling a settlement
-            # that completed before the frontend reached its cancellation
-            # handler.
+            # Diagnostic notification does not release recovery ownership.
+            # A late frontend observer must receive any already-known failure,
+            # even while another worker's diagnostic obligation is pending.
             if observers.settled and (
                 observers.deferred_loads == 0
                 or observers.late_outcome is not None
@@ -729,7 +732,7 @@ class InferencePool:
         def remember_load_settlement(error: BaseException) -> None:
             if hook is None or hook.owner is None or candidate is None:
                 return
-            hook.settlements[error] = register_observer
+            hook.remember(error, register_observer)
             if isinstance(error, asyncio.CancelledError) and hook.owner.cancelling():
                 # A callback can run in a child TaskGroup task. Its
                 # CancelledError is not guaranteed to be the same object that
@@ -737,7 +740,7 @@ class InferencePool:
                 # exact candidate when the frontend owner is also cancelling.
                 # A hook that handles its own child cancellation must not
                 # attribute that child to the frontend attempt.
-                hook.settlements[id(candidate)] = register_observer
+                hook.cancelled_candidates[id(candidate)] = register_observer
 
         if (
             message.update_type == ModelUpdateType.Load

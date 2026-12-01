@@ -12,7 +12,12 @@ from mlserver.errors import (
     ModelUnloadError,
 )
 from mlserver.registry import MultiModelRegistry, SingleModelRegistry, model_initialiser
-from mlserver.registry import _LoadObserver, _LoadOutcome, _model_load_hook
+from mlserver.registry import (
+    _LoadObserver,
+    _LoadOutcome,
+    _ModelLoadHook,
+    _model_load_hook,
+)
 from mlserver.parallel.errors import WorkerError
 from mlserver.settings import ModelSettings, ModelParameters
 
@@ -454,7 +459,7 @@ async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
             first = False
             hook = _model_load_hook.get()
             assert hook is not None
-            hook.settlements[primary] = observers.append
+            hook.remember(primary, observers.append)
             raise primary
         return model
 
@@ -503,6 +508,112 @@ async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
             )
     finally:
         await registry.unload(sum_model_settings.name)
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+@pytest.mark.parametrize("hashable", [False, True], ids=["unhashable", "hashable"])
+async def test_hook_error_preserves_primary(
+    sum_model_settings, cleanup_fails, hashable
+):
+    class UnhashableError(ValueError):
+        __hash__ = None
+
+    error_type = ValueError if hashable else UnhashableError
+    primary = error_type("original hook rejection")
+    candidates: list[MLModel] = []
+    cleaned: list[MLModel] = []
+
+    async def load(model):
+        candidates.append(model)
+        raise primary
+
+    async def unload(model):
+        nonlocal cleanup_fails
+        if cleanup_fails:
+            cleanup_fails = False
+            raise RuntimeError("cleanup failed")
+        cleaned.append(model)
+        return model
+
+    registry = MultiModelRegistry(on_model_load=[load], on_model_unload=[unload])
+    expected = ModelLoadError if cleanup_fails else error_type
+    try:
+        with pytest.raises(expected) as raised:
+            await registry.load(sum_model_settings)
+        if expected is ModelLoadError:
+            assert raised.value.__cause__ is primary
+            assert raised.value.cleanup_error is not None
+        else:
+            assert raised.value is primary
+            assert len(cleaned) == 1
+            assert cleaned[0] is candidates[0]
+            assert sum_model_settings.name not in registry._models
+        with pytest.raises(ModelNotFound):
+            await registry.get_model(
+                sum_model_settings.name, sum_model_settings.version
+            )
+        assert registry.has_load_failure(sum_model_settings)
+    finally:
+        single = registry._models.get(sum_model_settings.name)
+        if single is not None:
+            await single._drain_cleanup(retry=True)
+            await registry.unload(sum_model_settings.name)
+
+
+def test_hook_observers_use_exception_identity():
+    class EqualError(Exception):
+        __hash__ = None
+
+        def __eq__(self, other):
+            raise AssertionError("exception equality must not be evaluated")
+
+    first, second = EqualError("same"), EqualError("same")
+    first_observer, second_observer = [], []
+    hook = _ModelLoadHook(None)
+    hook.remember(first, first_observer.append)
+    hook.remember(second, second_observer.append)
+    assert hook.observer_for(first) == first_observer.append
+    assert hook.observer_for(second) == second_observer.append
+    assert hook.observer_for(EqualError("same")) is None
+
+
+@pytest.mark.parametrize(
+    "outcomes",
+    [
+        ("success", "success"),
+        ("success", "interrupted"),
+        ("interrupted", "success"),
+        ("success", "failure"),
+        ("failure", "success"),
+    ],
+)
+def test_group_observer_waits_for_successes_but_forwards_any_failure(outcomes):
+    first = WorkerError(TimeoutError(), deadline_expired=True)
+    second = WorkerError(TimeoutError(), deadline_expired=True)
+    hook = _ModelLoadHook(None)
+    callbacks = []
+    hook.remember(first, callbacks.append)
+    hook.remember(second, callbacks.append)
+    group = ExceptionGroup("outer", [first, ExceptionGroup("inner", [second])])
+    observe = hook.observer_for(group)
+    assert observe is not None
+    observed = []
+    observe(observed.append)
+    failure = _LoadOutcome(error=ValueError("confirmed rejection"))
+    results = {
+        "success": _LoadOutcome(),
+        "interrupted": _LoadOutcome(interrupted=True),
+        "failure": failure,
+    }
+    callbacks[0](results[outcomes[0]])
+    assert observed == ([failure] if outcomes[0] == "failure" else [])
+    callbacks[1](results[outcomes[1]])
+    assert len(observed) == 1
+    if "failure" in outcomes:
+        assert observed[0] is failure
+    else:
+        assert observed[0].error is None
+        assert observed[0].interrupted == ("interrupted" in outcomes)
 
 
 async def test_load_error_with_cleanup_failure_preserves_original_error(

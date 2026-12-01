@@ -3,7 +3,7 @@ import json
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from itertools import chain
 from functools import cmp_to_key, partial
 from prometheus_client import Counter
@@ -37,14 +37,80 @@ _ObserveWorkerLoad = Callable[[_LoadObserver], None]
 _LoadSettlementRegistered = Callable[[], None]
 
 
+def _load_exception_leaves(error: BaseException) -> Iterator[BaseException]:
+    if isinstance(error, BaseExceptionGroup):
+        for child in error.exceptions:
+            yield from _load_exception_leaves(child)
+    else:
+        yield error
+
+
+def _is_load_interrupted(error: BaseException) -> bool:
+    return all(
+        isinstance(leaf, asyncio.CancelledError) or getattr(leaf, "_interrupted", False)
+        for leaf in _load_exception_leaves(error)
+    )
+
+
 @dataclass
 class _ModelLoadHook:
     """Worker settlements that this invocation can pass to its frontend load."""
 
     owner: asyncio.Task | None
-    settlements: dict[BaseException | int, _ObserveWorkerLoad] = field(
+    settlements: dict[int, tuple[BaseException, _ObserveWorkerLoad]] = field(
         default_factory=dict
     )
+    cancelled_candidates: dict[int, _ObserveWorkerLoad] = field(default_factory=dict)
+
+    def remember(self, error: BaseException, observe: _ObserveWorkerLoad) -> None:
+        # Exceptions can define equality or be unhashable. Retain the object
+        # alongside its identity so a later exception cannot reuse its key.
+        self.settlements[id(error)] = (error, observe)
+
+    def observer_for(self, error: BaseException) -> _ObserveWorkerLoad | None:
+        if not isinstance(error, BaseExceptionGroup):
+            entry = self.settlements.get(id(error))
+            return entry[1] if entry is not None and entry[0] is error else None
+        if not _is_load_interrupted(error):
+            # An independent confirmed error in a mixed group must still be
+            # recorded, even if another child owns deferred preparation.
+            return None
+        matched = {
+            id(leaf): entry[1]
+            for leaf in _load_exception_leaves(error)
+            if (entry := self.settlements.get(id(leaf))) is not None
+            and entry[0] is leaf
+        }
+        if not matched:
+            return None
+
+        def observe_group(on_settled: _LoadObserver) -> None:
+            remaining = len(matched)
+            reported = False
+            combined = _LoadOutcome()
+
+            def settled(outcome: _LoadOutcome | None) -> None:
+                nonlocal remaining, reported, combined
+                if reported:
+                    return
+                remaining -= 1
+                confirmed = (
+                    outcome is not None
+                    and outcome.error is not None
+                    and not outcome.interrupted
+                )
+                if confirmed and outcome is not None:
+                    combined = outcome
+                elif outcome is None or outcome.interrupted:
+                    combined = _LoadOutcome(interrupted=True)
+                if confirmed or remaining == 0:
+                    reported = True
+                    on_settled(combined)
+
+            for observe in matched.values():
+                observe(settled)
+
+        return observe_group
 
 
 _model_load_hook: ContextVar[_ModelLoadHook | None] = ContextVar(
@@ -295,7 +361,7 @@ class SingleModelRegistry:
                 # runtime result arrives, independently of frontend cleanup.
                 if attempt is None or not attempt.observing_worker_load:
                     self._finish_initial_load(
-                        attempt, failed=not getattr(error, "_interrupted", False)
+                        attempt, failed=not _is_load_interrupted(error)
                     )
                 raise
             self._finish_initial_load(attempt, failed=False)
@@ -462,18 +528,21 @@ class SingleModelRegistry:
                         model = await callback(model)
                         hook_models.append(model)
                     except (Exception, asyncio.CancelledError) as error:
-                        # A direct await preserves the worker's cancellation. A task
-                        # group may propagate a new one for the same candidate.
-                        observe_worker_load = hook.settlements.get(error)
+                        # Match the original error, including inside a task group.
+                        # Task-group cancellation can instead produce a new
+                        # CancelledError, requiring the candidate fallback below.
+                        observe_worker_load = hook.observer_for(error)
                         if isinstance(error, asyncio.CancelledError):
                             observe_worker_load = (
-                                observe_worker_load or hook.settlements.get(id(model))
+                                observe_worker_load
+                                or hook.cancelled_candidates.get(id(model))
                             )
                         raise
                     finally:
                         _model_load_hook.reset(token)
                         hook.owner = None
                         hook.settlements.clear()
+                        hook.cancelled_candidates.clear()
             finally:
                 # Register model again to ensure we save version modified by hooks
                 if reload:
@@ -497,7 +566,7 @@ class SingleModelRegistry:
             for hooked in hook_models:
                 hooked._load_complete()
         except (Exception, asyncio.CancelledError) as load_error:
-            interrupted = getattr(load_error, "_interrupted", False)
+            interrupted = _is_load_interrupted(load_error)
             if observe_worker_load is not None:
                 if attempt is not None:
                     attempt.observing_worker_load = True

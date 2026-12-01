@@ -40,7 +40,7 @@ class ModelResponseMessage(Message):
 
 
 class ModelLoadSettlementMessage(Message):
-    """Internal settlement for a worker load that outlived its reply."""
+    """Internal load outcome or ordered worker-exit marker for diagnostics."""
 
     model_config = ConfigDict(
         arbitrary_types_allowed=True,

@@ -337,6 +337,224 @@ async def test_worker_exit_preserves_received_deferred_load_failure(responses):
     assert not observed[0].interrupted
 
 
+@pytest.mark.parametrize("configure_at", ["before-exit", "before-read", "after-read"])
+@pytest.mark.parametrize("outcome", ["failure", "success", "interrupted"])
+async def test_worker_exit_drains_queued_settlement(responses, configure_at, outcome):
+    worker = cast(Worker, Mock(spec=Worker, pid=101))
+    dispatcher = Dispatcher({101: worker}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+    if configure_at == "before-exit":
+        dispatcher.configure_load_settlement("broadcast", 1, {101})
+    failure = WorkerError(ValueError("rejected before exit"))
+    # The process has sent its final response, but the parent reader has not
+    # consumed it when the exit notification arrives.
+    responses.put(
+        ModelLoadSettlementMessage(
+            id="broadcast",
+            worker_pid=101,
+            exception=failure if outcome == "failure" else None,
+            interrupted=outcome == "interrupted",
+        )
+    )
+    dispatcher.on_worker_stop(worker, 1)
+    assert observed == []
+    if configure_at == "before-read":
+        dispatcher.configure_load_settlement("broadcast", 1, {101})
+    dispatcher.start()
+    try:
+        if configure_at == "after-read":
+            await terminate_queue(responses)
+            await asyncio.wait_for(dispatcher._process_responses_task, 5)
+            assert observed == []
+            dispatcher.configure_load_settlement("broadcast", 1, {101})
+        await asyncio.wait_for(dispatcher.stop(), 5)
+        assert len(observed) == 1
+        assert bool(observed[0].error) == (outcome == "failure")
+        assert observed[0].interrupted == (outcome == "interrupted")
+        assert not dispatcher._pending_load_settlements
+    finally:
+        await dispatcher.stop()
+
+
+async def test_exit_marker_does_not_retire_a_new_incarnation(responses):
+    worker = cast(Worker, Mock(spec=Worker, pid=101))
+    dispatcher = Dispatcher({101: worker}, responses)
+    old, new = [], []
+    retired = asyncio.Event()
+
+    def settled(outcome):
+        old.append(outcome)
+        retired.set()
+
+    dispatcher.register_load_settlement("old", settled)
+    dispatcher.configure_load_settlement("old", 1, {101})
+    dispatcher.on_worker_stop(worker, 1)
+    dispatcher.register_load_settlement("new", new.append)
+    dispatcher.configure_load_settlement("new", 1, {101})
+    dispatcher.start()
+    try:
+        await asyncio.wait_for(retired.wait(), 5)
+        assert len(old) == 1 and old[0].interrupted
+        assert new == []
+        assert "new" in dispatcher._pending_load_settlements
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.parametrize("configure_first", [False, True])
+@pytest.mark.parametrize("remaining", ["success", "failure", "exit", "close"])
+async def test_deferred_failure_notifies_before_remaining_worker(
+    responses, configure_first, remaining
+):
+    worker = cast(Worker, Mock(spec=Worker, pid=202))
+    dispatcher = Dispatcher({202: worker}, responses)
+    observed = []
+    dispatcher.register_load_settlement("broadcast", observed.append)
+    if configure_first:
+        dispatcher.configure_load_settlement("broadcast", 2, {101, 202})
+    failure = WorkerError(ValueError("first deferred rejection"))
+    dispatcher._resolve_response(
+        ModelLoadSettlementMessage(id="broadcast", worker_pid=101, exception=failure)
+    )
+    if not configure_first:
+        assert observed == []
+        dispatcher.configure_load_settlement("broadcast", 2, {101, 202})
+    try:
+        assert len(observed) == 1
+        assert observed[0].error is failure
+        assert not observed[0].interrupted
+        assert "broadcast" in dispatcher._pending_load_settlements
+        if remaining == "exit":
+            dispatcher.on_worker_stop(worker, 1)
+            dispatcher.start()
+            await asyncio.wait_for(dispatcher.stop(), 5)
+        elif remaining == "close":
+            await dispatcher.stop()
+        else:
+            dispatcher._resolve_response(
+                ModelLoadSettlementMessage(
+                    id="broadcast",
+                    worker_pid=202,
+                    exception=(
+                        WorkerError(ValueError("second rejection"))
+                        if remaining == "failure"
+                        else None
+                    ),
+                )
+            )
+        assert len(observed) == 1
+        assert not dispatcher._pending_load_settlements
+    finally:
+        await dispatcher.stop()
+
+
+@pytest.mark.parametrize("configure_first", [False, True])
+@pytest.mark.parametrize(
+    "reply", ["success", "rejection", "cancelled", "deferred-rejection", "missing"]
+)
+async def test_stopped_load_observes_unread_reply(
+    responses, load_message, mocker, configure_first, reply
+):
+    worker = cast(Worker, Mock(spec=Worker, pid=101))
+    dispatcher = Dispatcher({101: worker}, responses)
+    sent = asyncio.Event()
+    updates = []
+
+    def send(update):
+        updates.append(update)
+        sent.set()
+
+    mocker.patch.object(worker, "send_update", side_effect=send)
+    observed = []
+    dispatcher.register_load_settlement(load_message.id, observed.append)
+    operation = asyncio.create_task(dispatcher.dispatch_update(load_message))
+    try:
+        async with asyncio.timeout(10):
+            await sent.wait()
+            rejection = WorkerError(ValueError("queued runtime rejection"))
+            if reply != "missing":
+                error = None
+                if reply == "rejection":
+                    error = rejection
+                elif reply == "cancelled":
+                    error = WorkerError(asyncio.CancelledError())
+                elif reply == "deferred-rejection":
+                    error = WorkerError(
+                        TimeoutError(), deadline_expired=True, settlement_pending=True
+                    )
+                responses.put(ModelResponseMessage(id=updates[0].id, exception=error))
+                if reply == "deferred-rejection":
+                    responses.put(
+                        ModelLoadSettlementMessage(
+                            id=load_message.id, worker_pid=101, exception=rejection
+                        )
+                    )
+            dispatcher.on_worker_stop(worker, 1)
+            settlement = await operation
+            assert isinstance(settlement.primary_error, NoWorkersAvailable)
+            assert settlement.deferred_loads == 1
+            assert settlement.deferred_workers == {101}
+            if configure_first:
+                dispatcher.configure_load_settlement(load_message.id, 1, {101})
+            dispatcher.start()
+            await terminate_queue(responses)
+            await dispatcher._process_responses_task
+            if not configure_first:
+                assert observed == []
+                dispatcher.configure_load_settlement(load_message.id, 1, {101})
+            assert len(observed) == 1
+            assert bool(observed[0].error) == (
+                reply in ("rejection", "deferred-rejection", "cancelled")
+            )
+            assert observed[0].interrupted == (reply in ("cancelled", "missing"))
+            assert not dispatcher._pending_load_settlements
+            assert not dispatcher._load_responses
+    finally:
+        if not operation.done():
+            operation.cancel()
+        await asyncio.gather(operation, return_exceptions=True)
+        await dispatcher.stop()
+
+
+@pytest.mark.parametrize("finish", ["configure", "forget", "stop"])
+async def test_load_reply_correlation_is_released(responses, load_message, finish):
+    worker = cast(Worker, Mock(spec=Worker, pid=101))
+    dispatcher = Dispatcher({101: worker}, responses)
+    sent = asyncio.Event()
+    worker.send_update.side_effect = lambda update: sent.set()
+    observed = []
+    dispatcher.register_load_settlement(load_message.id, observed.append)
+    operation = asyncio.create_task(
+        dispatcher.dispatch_update_to_worker(worker, load_message)
+    )
+    try:
+        await asyncio.wait_for(sent.wait(), 5)
+        assert len(dispatcher._load_responses) == 1
+        response_id = next(iter(dispatcher._load_responses))
+        if finish == "configure":
+            dispatcher.configure_load_settlement(load_message.id, 0, set())
+        elif finish == "forget":
+            dispatcher.forget_load_settlement(load_message.id)
+        else:
+            await dispatcher.stop()
+        assert not dispatcher._load_responses
+        assert not dispatcher._pending_load_settlements
+        notifications = len(observed)
+        failure = WorkerError(ValueError("reply after diagnostic invalidation"))
+        dispatcher._resolve_response(
+            ModelResponseMessage(id=response_id, exception=failure)
+        )
+        with pytest.raises(WorkerError) as raised:
+            await operation
+        assert raised.value is failure
+        assert len(observed) == notifications
+    finally:
+        operation.cancel()
+        await asyncio.gather(operation, return_exceptions=True)
+        await dispatcher.stop()
+
+
 async def test_worker_revoke_keeps_deferred_obligation_until_response_drains(responses):
     worker = cast(Worker, Mock(spec=Worker, pid=101))
     dispatcher = Dispatcher({101: worker}, responses)

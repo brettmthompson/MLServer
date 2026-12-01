@@ -5,7 +5,7 @@ import numpy as np
 from copy import deepcopy
 from unittest.mock import Mock
 
-from mlserver.errors import MLServerError
+from mlserver.errors import MLServerError, ModelLoadError
 from mlserver.model import MLModel
 from mlserver.settings import Settings, ModelSettings
 from mlserver.types import InferenceRequest
@@ -22,7 +22,12 @@ from mlserver.parallel.messages import (
     ModelUpdateMessage,
     ModelUpdateType,
 )
-from mlserver.registry import _LoadOutcome, _ModelLoadHook, _model_load_hook
+from mlserver.registry import (
+    MultiModelRegistry,
+    _LoadOutcome,
+    _ModelLoadHook,
+    _model_load_hook,
+)
 from mlserver.parallel.worker import Worker
 from mlserver.parallel.errors import InferencePoolUnavailable
 
@@ -614,7 +619,7 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         # Registration can race with recovery: a confirmed failure must be
         # delivered immediately even while another deferred worker remains
         # unresolved.
-        observe = hook.settlements.get(cancellation.value)
+        observe = hook.observer_for(cancellation.value)
         assert observe is not None
         observe(record)
         await asyncio.wait_for(observed_event.wait(), timeout=5)
@@ -669,13 +674,99 @@ async def test_worker_deadline_transfers_aggregate_deferred_observation(
         with pytest.raises(WorkerError) as raised:
             await pool._dispatch_owned(message, sum_model)
         assert raised.value is primary
-        assert primary in hook.settlements
+        assert hook.observer_for(primary) is not None
         await pool._settle_recovery()
         assert dispatcher.dispatch_update.await_count == 2
         dispatcher.configure_load_settlement.assert_called_with(message.id, 1, {123})
     finally:
         _model_load_hook.reset(token)
         await pool._settle_recovery()
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+@pytest.mark.parametrize("late_failure", [False, True])
+async def test_task_group_preserves_deferred_load_observation(
+    settings, sum_model_settings, mocker, mixed, cleanup_fails, late_failure
+):
+    primary = WorkerError(
+        TimeoutError(), deadline_expired=True, settlement_pending=True
+    )
+    callbacks = []
+    dispatcher = Mock(_ready_workers={})
+    dispatcher.register_load_settlement.side_effect = (
+        lambda key, callback: callbacks.append(callback)
+    )
+    dispatcher.dispatch_update = mocker.AsyncMock(
+        side_effect=[
+            DispatchUpdateSettlement(
+                [],
+                primary_error=primary,
+                load_outcome=_LoadOutcome(error=primary, interrupted=True),
+                deferred_loads=1,
+                deferred_workers={101},
+            ),
+            DispatchUpdateSettlement([]),
+        ]
+    )
+    pool = InferencePool(settings)
+    pool._owned_dispatcher = dispatcher
+    groups = []
+
+    async def load(model):
+        async def child():
+            try:
+                return await pool.load_model(model)
+            except WorkerError as error:
+                if mixed:
+                    raise ExceptionGroup("mixed", [error, ValueError("independent")])
+                raise
+
+        try:
+            async with asyncio.TaskGroup() as tasks:
+                tasks.create_task(child())
+        except ExceptionGroup as error:
+            groups.append(error)
+            raise
+        return model
+
+    async def unload(model):
+        nonlocal cleanup_fails
+        if cleanup_fails:
+            cleanup_fails = False
+            raise RuntimeError("frontend cleanup failed")
+        return model
+
+    registry = MultiModelRegistry(on_model_load=[load], on_model_unload=[unload])
+    expected = ModelLoadError if cleanup_fails else ExceptionGroup
+    try:
+        async with asyncio.timeout(10):
+            with pytest.raises(expected) as raised:
+                await registry.load(sum_model_settings)
+            assert len(groups) == 1
+            if expected is ModelLoadError:
+                assert raised.value.__cause__ is groups[0]
+                assert raised.value.cleanup_error is not None
+                assert bool(getattr(raised.value, "_interrupted", False)) == (not mixed)
+            else:
+                assert raised.value is groups[0]
+            await pool._settle_recovery()
+            assert registry.has_load_failure(sum_model_settings) == mixed
+            assert len(callbacks) == 1
+            callbacks[0](
+                _LoadOutcome(error=ValueError("late rejection"))
+                if late_failure
+                else _LoadOutcome()
+            )
+            assert registry.has_load_failure(sum_model_settings) == (
+                mixed or late_failure
+            )
+    finally:
+        await pool._settle_recovery()
+        single = registry._models.get(sum_model_settings.name)
+        if single is not None:
+            await single._drain_cleanup(retry=True)
+            await registry.unload(sum_model_settings.name)
 
 
 async def test_recovery_forwards_load_outcome_after_rollback(
@@ -847,6 +938,122 @@ async def test_recovery_reports_confirmed_failure_when_rollback_fails(
 
     assert observed == [confirmed]
     rollback.assert_awaited_once()
+
+
+@pytest.mark.parametrize("register_late", [False, True])
+@pytest.mark.parametrize("reject_before_recovery", [False, True])
+async def test_deferred_rejection_is_forwarded_with_an_unsettled_worker(
+    settings, responses, sum_model, mocker, register_late, reject_before_recovery
+):
+    workers = {pid: Mock(spec=Worker, pid=pid) for pid in (101, 202)}
+    dispatcher = Dispatcher(workers, responses)
+    primary = WorkerError(
+        TimeoutError(), deadline_expired=True, settlement_pending=True
+    )
+    rollback_error = WorkerError(ValueError("rollback failed"))
+    mocker.patch.object(
+        dispatcher,
+        "dispatch_update",
+        side_effect=[
+            DispatchUpdateSettlement(
+                [],
+                primary_error=primary,
+                load_outcome=_LoadOutcome(error=primary, interrupted=True),
+                deferred_loads=2,
+                deferred_workers={101, 202},
+            ),
+            DispatchUpdateSettlement([], primary_error=rollback_error),
+        ],
+    )
+    pool = InferencePool(settings)
+    pool._owned_dispatcher = dispatcher
+    message = ModelUpdateMessage(
+        update_type=ModelUpdateType.Load, model_settings=sum_model.settings
+    )
+    rejection = WorkerError(ValueError("deferred rejection"))
+    response = ModelLoadSettlementMessage(
+        id=message.id, worker_pid=101, exception=rejection
+    )
+    hook = _ModelLoadHook(asyncio.current_task())
+    token = _model_load_hook.set(hook)
+    observed = []
+    try:
+        with pytest.raises(WorkerError) as raised:
+            await pool._dispatch_owned(message, sum_model)
+        assert raised.value is primary
+        observe = hook.observer_for(primary)
+        assert observe is not None
+        if not register_late:
+            observe(observed.append)
+        if reject_before_recovery:
+            dispatcher._resolve_response(response)
+        with pytest.raises(WorkerError) as rollback:
+            await pool._settle_recovery()
+        assert rollback.value is rollback_error
+        if not reject_before_recovery:
+            dispatcher._resolve_response(response)
+        if register_late:
+            observe(observed.append)
+        assert len(observed) == 1
+        assert observed[0].error is rejection
+        assert not observed[0].interrupted
+        assert message.id in dispatcher._pending_load_settlements
+        assert set(pool._quarantined_workers) == {101, 202}
+        assert not dispatcher.has_ready_workers
+    finally:
+        _model_load_hook.reset(token)
+        if pool._recovery_task is not None:
+            await asyncio.gather(pool._recovery_task, return_exceptions=True)
+        await dispatcher.stop()
+
+
+async def test_worker_rollback_retires_settlement_only_after_exit(
+    settings, responses, mocker
+):
+    worker = Mock(spec=Worker, pid=101, exitcode=None, queues_retired=False)
+    pool = InferencePool(settings)
+    dispatcher = Dispatcher({101: worker}, responses)
+    pool._owned_dispatcher = dispatcher
+    observed = []
+    dispatcher.register_load_settlement("rollback", observed.append)
+    dispatcher.configure_load_settlement("rollback", 1, {101})
+    retire = dispatcher.retire_worker_load_settlements
+
+    def retire_after_exit(pid):
+        assert worker.exitcode is not None
+        retire(pid)
+
+    retirement = mocker.patch.object(
+        dispatcher, "retire_worker_load_settlements", side_effect=retire_after_exit
+    )
+    rejection = WorkerError(ValueError("rejected while stopping"))
+
+    def kill():
+        retirement.assert_not_called()
+        assert not dispatcher.has_ready_workers
+        responses.put(
+            ModelLoadSettlementMessage(
+                id="rollback", worker_pid=101, exception=rejection
+            )
+        )
+        worker.exitcode = -9
+
+    worker.kill.side_effect = kill
+    worker.retire_queues = mocker.AsyncMock()
+    try:
+        async with asyncio.timeout(10):
+            await pool._rollback_worker(worker)
+            retirement.assert_called_once_with(101)
+            worker.retire_queues.assert_awaited_once()
+            assert not pool._closing_workers
+            dispatcher.start()
+            await dispatcher.stop()
+            assert len(observed) == 1
+            assert observed[0].error is not None
+            assert not observed[0].interrupted
+            assert not dispatcher._pending_load_settlements
+    finally:
+        await dispatcher.stop()
 
 
 async def test_recover_prepared_uses_dispatch_settlement(sum_model: MLModel, mocker):

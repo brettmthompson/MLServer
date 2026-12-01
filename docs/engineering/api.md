@@ -259,6 +259,14 @@ deadline alone does not confirm a runtime failure.
 With independently configured internal registry and worker deadlines, a worker
 deadline can be reported first. Its interrupted error remains the caller's load
 error, while retained preparation is still observed for a later confirmed failure.
+This observation also survives a load hook delegating to a task group; an
+independent failure in a mixed exception group still counts as a confirmed failure.
+One worker's confirmed rejection is sufficient for the diagnostic, even while
+another worker's preparation remains pending. This does not release quarantine
+or complete rollback. Responses queued before confirmed worker exit are consumed
+before that worker's unanswered diagnostic obligations are retired. This includes
+ordinary load replies that worker revocation has already replaced with a transport
+error for the caller; revocation does not erase their diagnostic outcome.
 Observing catalog removal invalidates the attempt, even if the same version
 reappears before preparation finishes. A pending or cancelled preparation, or a
 successful preparation abandoned at the deadline, does not create a failure record.

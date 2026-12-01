@@ -9,9 +9,13 @@ from mlserver.handlers.dataplane import DataPlane
 from mlserver.errors import ModelLoadError, ModelNotFound
 from mlserver.handlers.model_repository import ModelRepositoryHandlers
 from mlserver.parallel.errors import NoWorkersAvailable, WorkerError
-from mlserver.parallel.dispatcher import DispatchUpdateSettlement
+from mlserver.parallel.dispatcher import Dispatcher, DispatchUpdateSettlement
 from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.messages import ModelRequestMessage, ModelUpdateType
+from mlserver.parallel.messages import (
+    ModelLoadSettlementMessage,
+    ModelRequestMessage,
+    ModelUpdateType,
+)
 from mlserver.registry import MultiModelRegistry
 from mlserver.settings import ModelSettings, ModelParameters
 from mlserver.types import RepositoryIndexRequest, State
@@ -379,7 +383,9 @@ async def test_abandoned_worker_load_index_reason(
 
 @pytest.mark.parametrize("transport", ["queue", "zmq"])
 @pytest.mark.parametrize(
-    "worker_first", [False, True], ids=["frontend-first", "worker-first"]
+    "worker_first,grouped",
+    [(False, False), (True, False), (True, True)],
+    ids=["frontend-first", "worker-first", "worker-first-group"],
 )
 @pytest.mark.parametrize(
     "outcome", ["exception", "runtime-timeout", "false", "success", "cancelled"]
@@ -393,6 +399,7 @@ async def test_worker_deadline_forwards_late_runtime_settlement(
     transport,
     outcome,
     worker_first,
+    grouped,
     inference_request,
 ):
     """A worker-owned load reports its final result after its deadline."""
@@ -404,8 +411,14 @@ async def test_worker_deadline_forwards_late_runtime_settlement(
     # configured internal owners exercise both possible deadline orderings.
     settings.model_operation_timeout = 3 if worker_first else 8
     pool = InferencePool(settings)
+
+    async def load_in_task_group(model):
+        async with asyncio.TaskGroup() as tasks:
+            task = tasks.create_task(pool.load_model(model))
+        return task.result()
+
     registry = MultiModelRegistry(
-        on_model_load=[pool.load_model],
+        on_model_load=[load_in_task_group if grouped else pool.load_model],
         on_model_unload=[pool.unload_model],
         model_operation_timeout=15,
     )
@@ -485,8 +498,8 @@ async def test_worker_deadline_forwards_late_runtime_settlement(
                 "register_load_settlement",
                 side_effect=observe_settlement,
             )
-            # Leave enough margin for worker entry under CI scheduling load;
-            # the worker deadline remains later than this frontend deadline.
+            # Leave enough margin for worker entry under CI scheduling load,
+            # with explicit independent boundaries for the reverse ordering.
             registry._model_operation_timeout = 15 if worker_first else 3
             if worker_first:
                 # The spawned worker retains its own three-second setting.
@@ -555,9 +568,24 @@ async def test_worker_deadline_forwards_late_runtime_settlement(
                     # wrapper must retain the original interrupted cause.
                     with pytest.raises(ModelLoadError) as raised:
                         await asyncio.shield(operation)
-                    assert raised.value.__cause__ is worker_settlements[0].primary_error
+                    if grouped:
+                        assert isinstance(raised.value.__cause__, ExceptionGroup)
+                        assert raised.value.__cause__.exceptions == (
+                            worker_settlements[0].primary_error,
+                        )
+                    else:
+                        assert (
+                            raised.value.__cause__
+                            is worker_settlements[0].primary_error
+                        )
                     assert raised.value.cleanup_error is not None
                     assert raised.value._interrupted
+                elif grouped:
+                    with pytest.raises(ExceptionGroup) as grouped_error:
+                        await asyncio.shield(operation)
+                    assert grouped_error.value.exceptions == (
+                        worker_settlements[0].primary_error,
+                    )
                 else:
                     with pytest.raises(WorkerError) as raised:
                         await asyncio.shield(operation)
@@ -610,6 +638,164 @@ async def test_worker_deadline_forwards_late_runtime_settlement(
                 if outcome != "cancelled":
                     raise
                 assert "Preparation was cancelled before settlement" in str(error)
+
+
+@pytest.mark.parametrize("transport", ["queue", "zmq"])
+@pytest.mark.parametrize("deferred", [False, True], ids=["ordinary", "deferred"])
+@pytest.mark.parametrize("termination", ["exit", "close"])
+@pytest.mark.parametrize("rejected", [False, True], ids=["success", "rejection"])
+async def test_worker_retirement_preserves_unread_load_outcome(
+    settings,
+    model_repository,
+    tmp_path,
+    mocker,
+    transport,
+    deferred,
+    termination,
+    rejected,
+):
+    """Revocation cannot erase an unread ordinary or deferred runtime result."""
+    if transport == "zmq":
+        pytest.importorskip("zmq")
+    settings.parallel_workers = 1
+    settings.parallel_inference_transport = transport
+    settings.model_operation_timeout = 3 if deferred else 10
+    pool = InferencePool(settings)
+    registry = MultiModelRegistry(
+        on_model_load=[pool.load_model],
+        # Without an unload hook, frontend cleanup does not join recovery.
+        # This lets close overlap the still-owned load dispatch.
+        on_model_unload=[pool.unload_model] if termination == "exit" else [],
+        model_operation_timeout=3,
+    )
+    candidate = ModelSettings(
+        name="unread-worker-outcome",
+        implementation=ErrorModel,
+        parameters=ModelParameters(
+            version="1",
+            load_error=rejected,
+            extra={"runtime_load_barrier": str(tmp_path)},
+        ),
+    )
+    mocker.patch.object(model_repository, "list", return_value=[candidate])
+    repository = ModelRepositoryHandlers(model_repository, registry)
+    initial_received = asyncio.Event()
+    runtime_received = asyncio.Event()
+    release_reader = asyncio.Event()
+    drained = asyncio.Event()
+    process_responses = Dispatcher._process_responses
+    buffered = []
+
+    async def hold_responses(dispatcher):
+        # Read the real pipe, but hold delivery until revocation has failed
+        # the ordinary waiter. This controls scheduling without fabricating
+        # worker results or bypassing pool recovery.
+        loop = asyncio.get_running_loop()
+        initial = await loop.run_in_executor(
+            dispatcher._executor, dispatcher._responses.get
+        )
+        buffered.append(initial)
+        initial_received.set()
+        if (
+            isinstance(initial.exception, WorkerError)
+            and initial.exception._settlement_pending
+        ):
+            buffered.append(
+                await loop.run_in_executor(
+                    dispatcher._executor, dispatcher._responses.get
+                )
+            )
+        runtime_received.set()
+        await release_reader.wait()
+        for response in buffered:
+            dispatcher._resolve_response(response)
+        drained.set()
+        await process_responses(dispatcher)
+
+    mocker.patch.object(Dispatcher, "_process_responses", hold_responses)
+    workers = []
+    operation = close = None
+    async with asyncio.timeout(45):
+        try:
+            await pool.start()
+            workers = list(pool._workers.values())
+            worker = workers[0]
+            operation = asyncio.create_task(registry.load(candidate))
+            await wait_for_entry_or_operation(
+                lambda: (tmp_path / f"runtime-entered-{worker.pid}").exists(),
+                operation,
+                10,
+            )
+            with pytest.raises(TimeoutError):
+                await asyncio.shield(operation)
+            if deferred:
+                await initial_received.wait()
+                assert buffered[0].exception._settlement_pending
+            (tmp_path / f"runtime-release-{worker.pid}").touch()
+            await runtime_received.wait()
+            if deferred:
+                assert isinstance(buffered[-1], ModelLoadSettlementMessage)
+            else:
+                assert len(buffered) == 1
+            assert bool(buffered[-1].exception) == rejected
+            assert not registry.has_load_failure(candidate)
+
+            if termination == "exit":
+                await worker.stop()
+                await asyncio.to_thread(worker.join, 5)
+                assert worker.exitcode is not None
+                await pool.on_worker_stop(worker.pid, worker.exitcode)
+                await pool._settle_recovery()
+            else:
+                revoked = asyncio.Event()
+                revoke = pool._dispatcher.revoke_worker
+
+                def observe_revoke(*args):
+                    try:
+                        return revoke(*args)
+                    finally:
+                        revoked.set()
+
+                mocker.patch.object(
+                    pool._dispatcher, "revoke_worker", side_effect=observe_revoke
+                )
+                close = asyncio.create_task(pool.close())
+                await revoked.wait()
+                await pool._settle_recovery()
+            assert not registry.has_load_failure(candidate)
+            release_reader.set()
+            await drained.wait()
+            if close is not None:
+                await close
+            assert registry.has_load_failure(candidate) == rejected
+            rows = await repository.index(RepositoryIndexRequest())
+            assert len(rows) == 1 and rows[0].version == "1"
+            assert rows[0].state == State.UNAVAILABLE
+            assert rows[0].reason == (
+                "Model failed to load. See the load response and server logs "
+                "for details."
+                if rejected
+                else ""
+            )
+            with pytest.raises(ModelNotFound):
+                await registry.get_model(candidate.name, candidate.version)
+            assert not pool.has_model(candidate)
+        finally:
+            release_reader.set()
+            for worker in workers:
+                (tmp_path / f"runtime-release-{worker.pid}").touch()
+            if operation is not None:
+                await asyncio.gather(operation, return_exceptions=True)
+            if close is not None:
+                await asyncio.gather(close, return_exceptions=True)
+            await pool.close()
+            await registry.unload(candidate.name)
+            assert not pool._dispatcher._pending_load_settlements
+            assert not pool._dispatcher._load_responses
+            assert not pool._restart_tasks
+            for worker in workers:
+                assert worker.exitcode is not None
+                assert worker.queues_retired
 
 
 @pytest.mark.parametrize("outcome", ["success", "failure", "death"])
