@@ -789,9 +789,11 @@ async def test_worker_retirement_preserves_unread_load_outcome(
             if close is not None:
                 await asyncio.gather(close, return_exceptions=True)
             await pool.close()
-            await registry.unload(candidate.name)
-            assert not pool._dispatcher._pending_load_settlements
-            assert not pool._dispatcher._load_responses
+            if candidate.name in registry._models:
+                await registry.unload(candidate.name)
+            if pool._owned_dispatcher is not None:
+                assert not pool._dispatcher._pending_load_settlements
+                assert not pool._dispatcher._load_responses
             assert not pool._restart_tasks
             for worker in workers:
                 assert worker.exitcode is not None

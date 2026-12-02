@@ -352,7 +352,7 @@ class SingleModelRegistry:
                     on_settlement,
                     on_settlement_registered,
                 )
-            except Exception as error:
+            except (Exception, BaseExceptionGroup) as error:
                 # Worker deadlines are represented by WorkerError without a
                 # confirmed runtime result. Preserve the primary exception,
                 # but do not turn that uncertainty into a load diagnostic.
@@ -467,7 +467,10 @@ class SingleModelRegistry:
             error = task.exception()
             if error is None and not task.result():
                 error = ModelLoadError(f"Model load returned False for {model_msg}.")
-            outcome = _LoadOutcome(error=error)
+            outcome = _LoadOutcome(
+                error=error,
+                interrupted=error is not None and _is_load_interrupted(error),
+            )
         self._abandoned_load_settled(attempt, model_msg, outcome, on_settlement)
 
     def _abandoned_load_settled(
@@ -527,7 +530,11 @@ class SingleModelRegistry:
                     try:
                         model = await callback(model)
                         hook_models.append(model)
-                    except (Exception, asyncio.CancelledError) as error:
+                    except (
+                        Exception,
+                        asyncio.CancelledError,
+                        BaseExceptionGroup,
+                    ) as error:
                         # Match the original error, including inside a task group.
                         # Task-group cancellation can instead produce a new
                         # CancelledError, requiring the candidate fallback below.
@@ -565,7 +572,7 @@ class SingleModelRegistry:
                 raise ModelLoadError(f"Model load returned False for {model_msg}.")
             for hooked in hook_models:
                 hooked._load_complete()
-        except (Exception, asyncio.CancelledError) as load_error:
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as load_error:
             interrupted = _is_load_interrupted(load_error)
             if observe_worker_load is not None:
                 if attempt is not None:
@@ -598,7 +605,11 @@ class SingleModelRegistry:
                 if isinstance(load_error, asyncio.CancelledError):
                     raise
                 await asyncio.shield(cleanup)
-            except (Exception, asyncio.CancelledError) as cleanup_error:
+            except (
+                Exception,
+                asyncio.CancelledError,
+                BaseExceptionGroup,
+            ) as cleanup_error:
                 if isinstance(load_error, asyncio.CancelledError):
                     # The timeout remains the primary outcome. Cleanup is owned
                     # by _cleanup_tasks and its failure is logged and retained.
@@ -847,7 +858,7 @@ class SingleModelRegistry:
                             "Preparation completion is uncertain; ownership retained"
                         )
                     raise
-                except Exception:
+                except (Exception, BaseExceptionGroup):
                     pass
 
         retries = []
@@ -873,7 +884,7 @@ class SingleModelRegistry:
                         "native resources may remain live and ownership is retained"
                     )
                 raise
-            except Exception:
+            except (Exception, BaseExceptionGroup):
                 # The caller or the abandoned preparation's observer reports
                 # this error. Cleanup must still release partially built state.
                 pass
@@ -1027,7 +1038,7 @@ class MultiModelRegistry:
                 on_settlement=_on_settlement,
                 on_settlement_registered=_on_settlement_registered,
             )
-        except (Exception, asyncio.CancelledError) as error:
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as error:
             # Clean up the single model registry on load failure if empty
             if (
                 model_settings.name in self._models

@@ -252,16 +252,18 @@ For a confirmed initial load failure, the `UNAVAILABLE` row reports
 The server remembers a failure for that exact name and version until it
 successfully publishes the version or observes its removal from the catalog.
 If an initial load times out, the caller receives the timeout. If the runtime
-later raises an exception (including its own `TimeoutError`) or returns `False`,
-the server logs the cause and records the bounded reason if the attempt is still
-current. If the worker also reaches its own `model_operation_timeout`, that
+later raises a non-interruption exception (including its own `TimeoutError`) or
+returns `False`, the server logs the cause and records the bounded reason if the
+attempt is still current. If the worker reaches its own `model_operation_timeout`, that
 deadline alone does not confirm a runtime failure.
 With independently configured internal registry and worker deadlines, a worker
 deadline can be reported first. Its interrupted error remains the caller's load
 error, while retained preparation is still observed for a later confirmed failure.
 This observation also survives a load hook delegating to a task group; an
 independent failure in a mixed exception group still counts as a confirmed failure.
-One worker's confirmed rejection is sufficient for the diagnostic, even while
+Groups containing only interruption outcomes do not create a failure reason,
+whether observed before or after the caller's deadline.
+One worker's confirmed deferred rejection is reported even while rollback or
 another worker's preparation remains pending. This does not release quarantine
 or complete rollback. Responses queued before confirmed worker exit are consumed
 before that worker's unanswered diagnostic obligations are retired. This includes

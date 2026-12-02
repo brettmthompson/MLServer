@@ -941,9 +941,18 @@ async def test_recovery_reports_confirmed_failure_when_rollback_fails(
 
 
 @pytest.mark.parametrize("register_late", [False, True])
-@pytest.mark.parametrize("reject_before_recovery", [False, True])
-async def test_deferred_rejection_is_forwarded_with_an_unsettled_worker(
-    settings, responses, sum_model, mocker, register_late, reject_before_recovery
+@pytest.mark.parametrize("settle_before_rollback", [False, True])
+@pytest.mark.parametrize("outcome", ["failure", "success", "interrupted"])
+@pytest.mark.parametrize("rollback_fails", [False, True])
+async def test_deferred_load_notification_while_rollback_is_pending(
+    settings,
+    responses,
+    sum_model,
+    mocker,
+    register_late,
+    settle_before_rollback,
+    outcome,
+    rollback_fails,
 ):
     workers = {pid: Mock(spec=Worker, pid=pid) for pid in (101, 202)}
     dispatcher = Dispatcher(workers, responses)
@@ -951,60 +960,98 @@ async def test_deferred_rejection_is_forwarded_with_an_unsettled_worker(
         TimeoutError(), deadline_expired=True, settlement_pending=True
     )
     rollback_error = WorkerError(ValueError("rollback failed"))
-    mocker.patch.object(
-        dispatcher,
-        "dispatch_update",
-        side_effect=[
-            DispatchUpdateSettlement(
+    rollback_started = asyncio.Event()
+    release_rollback = asyncio.Event()
+
+    async def dispatch(message):
+        if message.update_type == ModelUpdateType.Load:
+            return DispatchUpdateSettlement(
                 [],
                 primary_error=primary,
                 load_outcome=_LoadOutcome(error=primary, interrupted=True),
                 deferred_loads=2,
                 deferred_workers={101, 202},
-            ),
-            DispatchUpdateSettlement([], primary_error=rollback_error),
-        ],
+            )
+        rollback_started.set()
+        await release_rollback.wait()
+        return DispatchUpdateSettlement(
+            [], primary_error=rollback_error if rollback_fails else None
+        )
+
+    mocker.patch.object(
+        dispatcher,
+        "dispatch_update",
+        side_effect=dispatch,
     )
     pool = InferencePool(settings)
+    pool._workers.update(workers)
     pool._owned_dispatcher = dispatcher
     message = ModelUpdateMessage(
         update_type=ModelUpdateType.Load, model_settings=sum_model.settings
     )
     rejection = WorkerError(ValueError("deferred rejection"))
-    response = ModelLoadSettlementMessage(
-        id=message.id, worker_pid=101, exception=rejection
-    )
     hook = _ModelLoadHook(asyncio.current_task())
     token = _model_load_hook.set(hook)
     observed = []
-    try:
-        with pytest.raises(WorkerError) as raised:
-            await pool._dispatch_owned(message, sum_model)
-        assert raised.value is primary
-        observe = hook.observer_for(primary)
-        assert observe is not None
-        if not register_late:
-            observe(observed.append)
-        if reject_before_recovery:
-            dispatcher._resolve_response(response)
-        with pytest.raises(WorkerError) as rollback:
-            await pool._settle_recovery()
-        assert rollback.value is rollback_error
-        if not reject_before_recovery:
-            dispatcher._resolve_response(response)
-        if register_late:
-            observe(observed.append)
-        assert len(observed) == 1
-        assert observed[0].error is rejection
-        assert not observed[0].interrupted
-        assert message.id in dispatcher._pending_load_settlements
-        assert set(pool._quarantined_workers) == {101, 202}
-        assert not dispatcher.has_ready_workers
-    finally:
-        _model_load_hook.reset(token)
-        if pool._recovery_task is not None:
-            await asyncio.gather(pool._recovery_task, return_exceptions=True)
-        await dispatcher.stop()
+    async with asyncio.timeout(10):
+        try:
+            with pytest.raises(WorkerError) as raised:
+                await pool._dispatch_owned(message, sum_model)
+            assert raised.value is primary
+            observe = hook.observer_for(primary)
+            assert observe is not None
+            if not register_late:
+                observe(observed.append)
+            if not settle_before_rollback:
+                await rollback_started.wait()
+            dispatcher._resolve_response(
+                ModelLoadSettlementMessage(
+                    id=message.id,
+                    worker_pid=101,
+                    exception=rejection if outcome == "failure" else None,
+                    interrupted=outcome == "interrupted",
+                )
+            )
+            if outcome != "failure":
+                # Complete the correlation so the non-failure controls reach
+                # the pool observer while rollback is still held.
+                dispatcher._resolve_response(
+                    ModelLoadSettlementMessage(id=message.id, worker_pid=202)
+                )
+            if register_late:
+                observe(observed.append)
+            await rollback_started.wait()
+            assert len(observed) == (1 if outcome == "failure" else 0)
+            assert pool._recovery_task is not None
+            assert not pool._recovery_task.done()
+            assert set(pool._quarantined_workers) == {101, 202}
+            assert not dispatcher.has_ready_workers
+            assert (message.id in dispatcher._pending_load_settlements) == (
+                outcome == "failure"
+            )
+
+            release_rollback.set()
+            if rollback_fails:
+                with pytest.raises(WorkerError) as rollback:
+                    await pool._settle_recovery()
+                assert rollback.value is rollback_error
+                assert set(pool._quarantined_workers) == {101, 202}
+                assert not dispatcher.has_ready_workers
+            else:
+                await pool._settle_recovery()
+                assert not pool._quarantined_workers
+                assert dispatcher.has_ready_workers
+            assert len(observed) == 1
+            assert observed[0].error is (rejection if outcome == "failure" else None)
+            assert observed[0].interrupted == (outcome == "interrupted")
+            await dispatcher.stop()
+            assert len(observed) == 1
+        finally:
+            release_rollback.set()
+            _model_load_hook.reset(token)
+            if pool._recovery_task is not None:
+                await asyncio.gather(pool._recovery_task, return_exceptions=True)
+            await dispatcher.stop()
 
 
 async def test_worker_rollback_retires_settlement_only_after_exit(

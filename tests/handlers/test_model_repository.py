@@ -9,6 +9,7 @@ from mlserver.errors import (
     MLServerError,
 )
 from mlserver.registry import MultiModelRegistry
+from mlserver.parallel.errors import WorkerError
 from mlserver.handlers import ModelRepositoryHandlers
 from mlserver.settings import ModelSettings, ModelParameters
 from mlserver.types import RepositoryIndexRequest, State
@@ -821,6 +822,93 @@ async def test_index_after_abandoned_preparation(
         assert await registry.get_model(*key) is current
         assert (await index())[key] == (State.READY, "")
         assert not registry.has_load_failure(requested)
+
+
+@pytest.mark.parametrize(
+    "outcome, failed",
+    [
+        pytest.param(
+            WorkerError(asyncio.CancelledError()), False, id="interrupted-worker"
+        ),
+        pytest.param(
+            ExceptionGroup(
+                "interrupted workers",
+                [
+                    WorkerError(asyncio.CancelledError()),
+                    WorkerError(TimeoutError(), deadline_expired=True),
+                ],
+            ),
+            False,
+            id="interruption-only-group",
+        ),
+        pytest.param(
+            ExceptionGroup(
+                "nested interruption",
+                [ExceptionGroup("inner", [WorkerError(asyncio.CancelledError())])],
+            ),
+            False,
+            id="nested-interruption-only-group",
+        ),
+        pytest.param(
+            ExceptionGroup(
+                "mixed results",
+                [WorkerError(asyncio.CancelledError()), ValueError("rejected")],
+            ),
+            True,
+            id="mixed-group",
+        ),
+        pytest.param(ValueError("rejected"), True, id="ordinary-error"),
+        pytest.param(
+            BaseExceptionGroup("interrupted", [asyncio.CancelledError()]),
+            False,
+            id="base-interruption-only-group",
+        ),
+        pytest.param(
+            BaseExceptionGroup(
+                "mixed", [asyncio.CancelledError(), ValueError("rejected")]
+            ),
+            True,
+            id="base-mixed-group",
+        ),
+        pytest.param(TimeoutError("runtime deadline"), True, id="runtime-timeout"),
+        pytest.param(False, True, id="false"),
+        pytest.param(True, False, id="abandoned-success"),
+    ],
+)
+async def test_abandoned_preparation_preserves_interruption_classification(
+    abandoned_load, mocker, outcome, failed
+):
+    registry, catalog, index, start = abandoned_load
+    requested = catalog[0]
+    key = requested.name, requested.version
+    async with asyncio.timeout(10):
+        # The helper waits for runtime entry and asserts the caller's timeout
+        # before returning the retained preparation and cleanup owners.
+        candidate, release, cleanup = await start(outcome)
+        single = registry._models[requested.name]
+        unload = mocker.spy(candidate, "unload")
+        try:
+            assert not cleanup.done()
+            assert (await index())[key] == (State.UNAVAILABLE, "")
+            assert not registry.has_load_failure(requested)
+            release.set()
+            await asyncio.shield(cleanup)
+            await single._drain_cleanup()
+            unload.assert_awaited_once()
+            assert not single._cleanup_tasks
+            assert not single._initial_loads
+            assert (await index())[key] == (
+                State.UNAVAILABLE,
+                FAILED_LOAD_REASON if failed else "",
+            )
+            assert registry.has_load_failure(requested) is failed
+            with pytest.raises(ModelNotFound):
+                await registry.get_model(*key)
+        finally:
+            release.set()
+            await asyncio.gather(cleanup, return_exceptions=True)
+            if requested.name in registry._models:
+                await registry.unload(requested.name)
 
 
 @pytest.mark.parametrize("previous_failure", [False, True])

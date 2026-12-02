@@ -444,12 +444,18 @@ async def test_interrupted_worker_load_does_not_record_failure(
 
 @pytest.mark.parametrize("superseded", [None, "retry", "catalog-removal"])
 @pytest.mark.parametrize("cleanup_fails", [False, True])
+@pytest.mark.parametrize("grouped", [False, True])
 async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
-    sum_model_settings: ModelSettings, superseded, cleanup_fails
+    sum_model_settings: ModelSettings, superseded, cleanup_fails, grouped
 ):
     observers: list[_LoadObserver] = []
     primary = WorkerError(
         TimeoutError(), deadline_expired=True, settlement_pending=True
+    )
+    caller_error: BaseException = (
+        BaseExceptionGroup("load", [asyncio.CancelledError(), primary])
+        if grouped
+        else primary
     )
     first = True
 
@@ -460,7 +466,7 @@ async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
             hook = _model_load_hook.get()
             assert hook is not None
             hook.remember(primary, observers.append)
-            raise primary
+            raise caller_error
         return model
 
     cleanup_error = RuntimeError("cleanup failed")
@@ -476,17 +482,17 @@ async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
         on_model_load=[interrupted_load], on_model_unload=[unload]
     )
     try:
-        expected_error: type[Exception] = (
-            ModelLoadError if cleanup_fails else WorkerError
-        )
+        expected_error: type[BaseException] = type(caller_error)
+        if cleanup_fails:
+            expected_error = ModelLoadError
         with pytest.raises(expected_error) as raised:
             await registry.load(sum_model_settings)
         if expected_error is ModelLoadError:
-            assert raised.value.__cause__ is primary
+            assert raised.value.__cause__ is caller_error
             assert getattr(raised.value, "cleanup_error", None) is not None
             assert getattr(raised.value, "_interrupted", False)
         else:
-            assert raised.value is primary
+            assert raised.value is caller_error
         single = registry._models[sum_model_settings.name]
         await single._drain_cleanup(retry=True)
         assert not registry.has_load_failure(sum_model_settings)
@@ -508,6 +514,76 @@ async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
             )
     finally:
         await registry.unload(sum_model_settings.name)
+
+
+@pytest.mark.parametrize("stage", ["hook", "preparation"])
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("cleanup_failure", ["none", "ordinary", "group"])
+async def test_base_exception_group_load_cleans_exact_candidate(
+    sum_model_settings, stage, mixed, cleanup_failure
+):
+    leaves: list[BaseException] = [asyncio.CancelledError()]
+    if mixed:
+        leaves.append(ValueError("rejected"))
+    primary = BaseExceptionGroup("load", leaves)
+    secondary: BaseException = RuntimeError("cleanup failed")
+    if cleanup_failure == "group":
+        secondary = BaseExceptionGroup("cleanup", [asyncio.CancelledError(), secondary])
+    cleanup_fails = cleanup_failure != "none"
+    candidate = SumModel(sum_model_settings)
+    cleaned = []
+
+    async def prepare():
+        raise primary
+
+    async def hook(model):
+        assert model is candidate
+        raise primary
+
+    async def unload():
+        nonlocal cleanup_fails
+        if cleanup_fails:
+            cleanup_fails = False
+            raise secondary
+        cleaned.append(candidate)
+        return True
+
+    candidate.unload = unload
+    if stage == "preparation":
+        candidate.load = prepare
+    registry = MultiModelRegistry(
+        model_initialiser=lambda _: candidate,
+        on_model_load=[hook] if stage == "hook" else [],
+    )
+    expected = ModelLoadError if cleanup_fails else BaseExceptionGroup
+    single = None
+    async with asyncio.timeout(10):
+        try:
+            with pytest.raises(expected) as raised:
+                await registry.load(sum_model_settings)
+            if expected is ModelLoadError:
+                assert raised.value.__cause__ is primary
+                assert raised.value.cleanup_error is secondary
+                assert bool(getattr(raised.value, "_interrupted", False)) == (not mixed)
+                single = registry._models[candidate.name]
+                assert candidate in single._cleanup_tasks
+                assert cleaned == []
+            else:
+                assert raised.value is primary
+                assert cleaned == [candidate]
+                assert candidate.name not in registry._models
+            assert registry.has_load_failure(sum_model_settings) is mixed
+            with pytest.raises(ModelNotFound):
+                await registry.get_model(candidate.name, candidate.version)
+        finally:
+            if candidate.name in registry._models:
+                await registry.unload(candidate.name)
+        assert cleaned == [candidate]
+        if single is not None:
+            assert not single._cleanup_tasks
+            assert not single._cleanup_preparations
+            assert not single._initial_loads
+        assert candidate.name not in registry._models
 
 
 @pytest.mark.parametrize("cleanup_fails", [False, True])

@@ -44,7 +44,7 @@ def _merge_load_outcomes(
 
 
 class _RecoveryObservers(list[_LoadObserver]):
-    """Observers for a recovery settlement, including late registration."""
+    """Load observers that can receive confirmed failures before rollback settles."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -55,7 +55,11 @@ class _RecoveryObservers(list[_LoadObserver]):
 
     def settle_late(self, outcome: _LoadOutcome) -> None:
         self.late_outcome = _merge_load_outcomes(self.outcome, outcome)
-        if self.settled:
+        if self.settled or (
+            self.late_outcome is not None
+            and self.late_outcome.error is not None
+            and not self.late_outcome.interrupted
+        ):
             for observer in list(self):
                 observer(self.late_outcome)
             self.clear()
@@ -713,17 +717,19 @@ class InferencePool:
         def register_observer(on_settled: _LoadObserver) -> None:
             # Diagnostic notification does not release recovery ownership.
             # A late frontend observer must receive any already-known failure,
-            # even while another worker's diagnostic obligation is pending.
-            if observers.settled and (
-                observers.deferred_loads == 0
-                or observers.late_outcome is not None
-                or (
-                    observers.outcome is not None
-                    and observers.outcome.error is not None
-                    and not observers.outcome.interrupted
+            # even while rollback or another diagnostic obligation is pending.
+            outcome = _merge_load_outcomes(observers.outcome, observers.late_outcome)
+            if (
+                outcome is not None
+                and outcome.error is not None
+                and not outcome.interrupted
+            ) or (
+                observers.settled
+                and (
+                    observers.deferred_loads == 0 or observers.late_outcome is not None
                 )
             ):
-                on_settled(observers.late_outcome or observers.outcome)
+                on_settled(outcome)
                 return
             observers.append(on_settled)
 
