@@ -32,6 +32,7 @@ from mlserver.parallel.worker import Worker
 from mlserver.parallel.errors import InferencePoolUnavailable
 
 from ..fixtures import ErrorModel, SumModel
+from ..utils import wait_for_event_or_task
 
 
 def check_pid(pid):
@@ -599,7 +600,7 @@ async def test_cancelled_load_observes_late_dispatch_failure(
         dispatch_task = asyncio.create_task(
             inference_pool._dispatch_owned(message, sum_model)
         )
-        await dispatch_started.wait()
+        await wait_for_event_or_task(dispatch_started, dispatch_task)
 
         dispatch_task.cancel()
         with pytest.raises(asyncio.CancelledError) as cancellation:

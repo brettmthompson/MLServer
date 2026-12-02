@@ -1076,7 +1076,7 @@ class InferencePool:
             # On failed/uncertain close the environment remains owned above.
             self._env.close()
 
-    async def _close_workers(self):
+    async def _close_workers(self) -> None:
         cleanup_errors: list[BaseException] = []
         for worker in list(self._unstarted_workers):
             if worker.pid is not None:

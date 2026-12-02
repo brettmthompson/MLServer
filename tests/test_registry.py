@@ -330,6 +330,35 @@ async def test_model_load_error(
     assert models[0].name == "sum-model"
 
 
+@pytest.mark.parametrize("error_type", [CancelledError, ValueError])
+async def test_initialiser_error_finishes_initial_load_attempt(
+    sum_model_settings, error_type
+):
+    error = error_type("initialization failed")
+    owner = None
+
+    def initialise(settings):
+        nonlocal owner
+        owner = registry._models[settings.name]
+        raise error
+
+    registry = MultiModelRegistry(model_initialiser=initialise)
+    async with asyncio.timeout(5):
+        with pytest.raises(error_type) as raised:
+            await registry.load(sum_model_settings)
+
+    assert raised.value is error
+    assert owner is not None
+    assert not owner._initial_loads
+    assert not owner._cleanup_tasks
+    assert owner.empty()
+    assert not registry._models
+    assert not list(await registry.get_models())
+    assert registry.has_load_failure(sum_model_settings) is (
+        error_type is not CancelledError
+    )
+
+
 async def test_initial_load_failures_are_scoped_per_version(
     sum_model_settings: ModelSettings,
 ):
@@ -518,10 +547,10 @@ async def test_worker_deadline_retains_attempt_after_frontend_cleanup(
 
 @pytest.mark.parametrize("stage", ["hook", "preparation"])
 @pytest.mark.parametrize("mixed", [False, True])
-@pytest.mark.parametrize("cleanup_failure", ["none", "ordinary", "group"])
+@pytest.mark.parametrize("cleanup_failure", ["none", "ordinary", "group", "fatal"])
 async def test_base_exception_group_load_cleans_exact_candidate(
-    sum_model_settings, stage, mixed, cleanup_failure
-):
+    sum_model_settings, stage, mixed, cleanup_failure, monkeypatch
+) -> None:
     leaves: list[BaseException] = [asyncio.CancelledError()]
     if mixed:
         leaves.append(ValueError("rejected"))
@@ -529,6 +558,8 @@ async def test_base_exception_group_load_cleans_exact_candidate(
     secondary: BaseException = RuntimeError("cleanup failed")
     if cleanup_failure == "group":
         secondary = BaseExceptionGroup("cleanup", [asyncio.CancelledError(), secondary])
+    elif cleanup_failure == "fatal":
+        secondary = BaseExceptionGroup("cleanup", [GeneratorExit()])
     cleanup_fails = cleanup_failure != "none"
     candidate = SumModel(sum_model_settings)
     cleaned = []
@@ -548,23 +579,33 @@ async def test_base_exception_group_load_cleans_exact_candidate(
         cleaned.append(candidate)
         return True
 
-    candidate.unload = unload
+    monkeypatch.setattr(candidate, "unload", unload)
     if stage == "preparation":
-        candidate.load = prepare
+        monkeypatch.setattr(candidate, "load", prepare)
     registry = MultiModelRegistry(
         model_initialiser=lambda _: candidate,
         on_model_load=[hook] if stage == "hook" else [],
     )
-    expected = ModelLoadError if cleanup_fails else BaseExceptionGroup
+    expected: type[BaseException] = (
+        ModelLoadError
+        if cleanup_failure in ("ordinary", "group")
+        else BaseExceptionGroup
+    )
     single = None
     async with asyncio.timeout(10):
         try:
             with pytest.raises(expected) as raised:
                 await registry.load(sum_model_settings)
-            if expected is ModelLoadError:
-                assert raised.value.__cause__ is primary
-                assert raised.value.cleanup_error is secondary
-                assert bool(getattr(raised.value, "_interrupted", False)) == (not mixed)
+            if cleanup_failure != "none":
+                if cleanup_failure == "fatal":
+                    assert raised.value is secondary
+                else:
+                    assert isinstance(raised.value, ModelLoadError)
+                    assert raised.value.__cause__ is primary
+                    assert raised.value.cleanup_error is secondary
+                    assert bool(getattr(raised.value, "_interrupted", False)) == (
+                        not mixed
+                    )
                 single = registry._models[candidate.name]
                 assert candidate in single._cleanup_tasks
                 assert cleaned == []
@@ -590,12 +631,16 @@ async def test_base_exception_group_load_cleans_exact_candidate(
 @pytest.mark.parametrize("hashable", [False, True], ids=["unhashable", "hashable"])
 async def test_hook_error_preserves_primary(
     sum_model_settings, cleanup_fails, hashable
-):
+) -> None:
     class UnhashableError(ValueError):
-        __hash__ = None
+        def __eq__(self, other: object) -> bool:
+            return self is other
 
     error_type = ValueError if hashable else UnhashableError
     primary = error_type("original hook rejection")
+    if not hashable:
+        with pytest.raises(TypeError):
+            hash(primary)
     candidates: list[MLModel] = []
     cleaned: list[MLModel] = []
 
@@ -612,11 +657,12 @@ async def test_hook_error_preserves_primary(
         return model
 
     registry = MultiModelRegistry(on_model_load=[load], on_model_unload=[unload])
-    expected = ModelLoadError if cleanup_fails else error_type
+    expected: type[Exception] = ModelLoadError if cleanup_fails else error_type
     try:
         with pytest.raises(expected) as raised:
             await registry.load(sum_model_settings)
         if expected is ModelLoadError:
+            assert isinstance(raised.value, ModelLoadError)
             assert raised.value.__cause__ is primary
             assert raised.value.cleanup_error is not None
         else:

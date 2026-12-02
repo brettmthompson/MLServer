@@ -20,6 +20,7 @@ from mlserver.registry import MultiModelRegistry
 from mlserver.settings import ModelSettings, ModelParameters
 from mlserver.types import RepositoryIndexRequest, State
 from tests.fixtures import ErrorModel
+from tests.utils import wait_for_event_or_task
 
 
 async def test_timeout_quarantines_until_rollback(
@@ -43,7 +44,7 @@ async def test_timeout_quarantines_until_rollback(
     monkeypatch.setattr(pool._dispatcher, "dispatch_update", dispatch)
     operation = asyncio.create_task(pool.load_model(sum_model))
     try:
-        await asyncio.wait_for(entered.wait(), 5)
+        await wait_for_event_or_task(entered, operation)
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(asyncio.shield(operation), 5)
         assert not pool.has_model(sum_model.settings)

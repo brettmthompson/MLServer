@@ -45,6 +45,13 @@ def _load_exception_leaves(error: BaseException) -> Iterator[BaseException]:
         yield error
 
 
+def _contains_fatal_group_member(error: BaseException) -> bool:
+    return isinstance(error, BaseExceptionGroup) and any(
+        not isinstance(leaf, (Exception, asyncio.CancelledError))
+        for leaf in _load_exception_leaves(error)
+    )
+
+
 def _is_load_interrupted(error: BaseException) -> bool:
     return all(
         isinstance(leaf, asyncio.CancelledError) or getattr(leaf, "_interrupted", False)
@@ -339,11 +346,16 @@ class SingleModelRegistry:
             try:
                 # Hooks may amend settings. Keep an existing instance's configuration
                 # intact and report a failure against the version originally requested.
-                new_model = self._model_initialiser(
-                    model_settings.model_copy(deep=True)
-                    if previous_loaded_model is not None
-                    else model_settings
-                )
+                try:
+                    new_model = self._model_initialiser(
+                        model_settings.model_copy(deep=True)
+                        if previous_loaded_model is not None
+                        else model_settings
+                    )
+                except asyncio.CancelledError:
+                    # No preparation exists yet to settle this attempt.
+                    self._finish_initial_load(attempt, failed=False)
+                    raise
                 logger.debug("Preparing model %r version %r", new_model.name, version)
                 new_model = await self._load_model(
                     new_model,
@@ -610,10 +622,18 @@ class SingleModelRegistry:
                 asyncio.CancelledError,
                 BaseExceptionGroup,
             ) as cleanup_error:
-                if isinstance(load_error, asyncio.CancelledError):
-                    # The timeout remains the primary outcome. Cleanup is owned
-                    # by _cleanup_tasks and its failure is logged and retained.
+                if isinstance(load_error, asyncio.CancelledError) or (
+                    _contains_fatal_group_member(load_error)
+                ):
+                    # Preserve cancellation or fatal control flow. The registry
+                    # logs failed cleanup and retains its task for explicit retry.
                     raise load_error
+                if _contains_fatal_group_member(cleanup_error):
+                    # The fatal cleanup error escapes, but only the primary load
+                    # outcome (or its worker observer) owns the diagnostic.
+                    if observe_worker_load is None:
+                        self._finish_initial_load(attempt, failed=not interrupted)
+                    raise
                 # Still raise a load error since this is a failure during
                 # load failure cleanup
                 failure = ModelLoadError(

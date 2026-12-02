@@ -16,7 +16,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 
-from ..registry import MultiModelRegistry, _LoadOutcome
+from ..registry import (
+    MultiModelRegistry,
+    _LoadOutcome,
+    _is_load_interrupted,
+    _contains_fatal_group_member,
+)
 from ..model import MLModel
 from ..utils import install_uvloop_event_loop, schedule_with_callback
 from ..logging import configure_logger
@@ -360,14 +365,19 @@ class Worker(Process):
                 )
 
             return ModelResponseMessage(id=update.id)
-        except (Exception, CancelledError) as e:
+        except (Exception, CancelledError, BaseExceptionGroup) as e:
+            # Groups may contain cancellation alongside ordinary errors. Reply
+            # for those outcomes, but preserve propagation of fatal exceptions.
+            if _contains_fatal_group_member(e):
+                raise
             logger.exception(
                 "An error occurred processing a model update "
                 f"of type '{update.update_type.name}'."
             )
             worker_error = WorkerError(
                 e,
-                deadline_expired=load_cancelled and isinstance(e, TimeoutError),
+                deadline_expired=_is_load_interrupted(e)
+                or (load_cancelled and isinstance(e, TimeoutError)),
                 settlement_pending=settlement_pending,
             )
             return ModelResponseMessage(id=update.id, exception=worker_error)
