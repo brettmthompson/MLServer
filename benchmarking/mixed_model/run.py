@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Run an open-loop mixed-model scenario over V2 gRPC or REST."""
 
 import argparse
@@ -27,13 +41,13 @@ from pydantic import (
     model_validator,
 )
 
-from mlserver import types
-from mlserver.codecs.string import encode_str
-from mlserver.errors import InferenceError
-from mlserver.grpc import dataplane_pb2 as pb
-from mlserver.grpc.converters import _FIELDS as _GRPC_CONTENT_FIELDS
-from mlserver.grpc.converters import ModelInferResponseConverter
-from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
+from kserve_predictive_server import types
+from kserve_predictive_server.codecs.string import encode_str
+from kserve_predictive_server.errors import InferenceError
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.converters import _FIELDS as _GRPC_CONTENT_FIELDS
+from kserve_predictive_server.grpc.converters import ModelInferResponseConverter
+from kserve_predictive_server.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
 
 from .report import summary
 from .transport import GrpcCalls, RestCalls, failure

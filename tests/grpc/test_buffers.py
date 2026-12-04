@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import copy
 from collections.abc import AsyncIterator
 import gc
@@ -10,18 +24,23 @@ import grpc
 import numpy as np
 import pytest
 
-from mlserver.batching.requests import BatchedRequests
-from mlserver.codecs.numpy import NumpyCodec
-from mlserver.grpc import dataplane_pb2 as pb
-from mlserver.grpc.buffers import convert_request, restore_list_inputs
-from mlserver.grpc.converters import ModelInferRequestConverter
-from mlserver.grpc import server as grpc_server
-from mlserver.grpc.servicers import InferenceServicer
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.model import MLModel
-from mlserver.parallel.messages import ModelRequestMessage
-from mlserver.settings import ModelSettings, Settings
-from mlserver.types import InferenceRequest, InferenceResponse, Parameters, RequestInput
+from kserve_predictive_server.batching.requests import BatchedRequests
+from kserve_predictive_server.codecs.numpy import NumpyCodec
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.buffers import convert_request, restore_list_inputs
+from kserve_predictive_server.grpc.converters import ModelInferRequestConverter
+from kserve_predictive_server.grpc import server as grpc_server
+from kserve_predictive_server.grpc.servicers import InferenceServicer
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.messages import ModelRequestMessage
+from kserve_predictive_server.settings import ModelSettings, Settings
+from kserve_predictive_server.types import (
+    InferenceRequest,
+    InferenceResponse,
+    Parameters,
+    RequestInput,
+)
 
 
 def request() -> pb.ModelInferRequest:
@@ -344,9 +363,9 @@ async def test_server_setting_reaches_actual_unary_conversion(enabled: bool) -> 
 def test_buffer_setting_defaults_off_and_accepts_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv("MLSERVER_GRPC_RAW_INPUT_BUFFERS", raising=False)
+    monkeypatch.delenv("KSERVE_PREDICTIVE_SERVER_GRPC_RAW_INPUT_BUFFERS", raising=False)
     assert Settings().grpc_raw_input_buffers is False
-    monkeypatch.setenv("MLSERVER_GRPC_RAW_INPUT_BUFFERS", "true")
+    monkeypatch.setenv("KSERVE_PREDICTIVE_SERVER_GRPC_RAW_INPUT_BUFFERS", "true")
     assert Settings().grpc_raw_input_buffers is True
 
 

@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """
 Unit tests for log-level propagation via _configure_framework_logger() hook.
 
@@ -10,7 +24,8 @@ Tests cover:
   - _configure_framework_logger() side-effects for each runtime (sklearn,
     LightGBM, XGBoost, ONNX)
   - Deferred application in load() where required (ONNX)
-  - Level captured once as ``self._mlserver_log_level`` on ``MLModel.__init__``
+  - Level captured once as ``self._kserve_predictive_server_log_level`` on
+    ``MLModel.__init__``
 """
 
 import logging
@@ -19,8 +34,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from mlserver.model import MLModel
-from mlserver.settings import ModelSettings
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.settings import ModelSettings
 
 
 # ---------------------------------------------------------------------------
@@ -36,9 +51,9 @@ def _can_import(module: str) -> bool:
         return False
 
 
-def _set_mlserver_level(level: int) -> None:
-    """Force the mlserver logger to a specific level for testing."""
-    logging.getLogger("mlserver").setLevel(level)
+def _set_kserve_predictive_server_level(level: int) -> None:
+    """Force the kserve_predictive_server logger to a specific level for testing."""
+    logging.getLogger("kserve_predictive_server").setLevel(level)
 
 
 def _make_settings(name: str = "test-model", **kwargs) -> ModelSettings:
@@ -49,21 +64,21 @@ def _make_settings(name: str = "test-model", **kwargs) -> ModelSettings:
 
 
 @pytest.fixture(autouse=True)
-def _restore_mlserver_level():
-    """Reset the mlserver logger level after each test."""
-    original = logging.getLogger("mlserver").level
+def _restore_kserve_predictive_server_level():
+    """Reset the kserve_predictive_server logger level after each test."""
+    original = logging.getLogger("kserve_predictive_server").level
     yield
-    logging.getLogger("mlserver").setLevel(original)
+    logging.getLogger("kserve_predictive_server").setLevel(original)
 
 
 # ---------------------------------------------------------------------------
-# mlserver.logging.get_log_level
+# kserve_predictive_server.logging.get_log_level
 # ---------------------------------------------------------------------------
 
 
 class TestGetLogLevel:
     def test_returns_int(self):
-        from mlserver.logging import get_log_level
+        from kserve_predictive_server.logging import get_log_level
 
         assert isinstance(get_log_level(), int)
 
@@ -72,9 +87,9 @@ class TestGetLogLevel:
         [logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR],
     )
     def test_reflects_logger_level(self, level: int):
-        from mlserver.logging import get_log_level
+        from kserve_predictive_server.logging import get_log_level
 
-        _set_mlserver_level(level)
+        _set_kserve_predictive_server_level(level)
         assert get_log_level() == level
 
 
@@ -106,10 +121,10 @@ class TestConfigureFrameworkLogger:
         FakeRuntime(settings)
         assert called == [True]
 
-    def test_init_sets_log_level_from_mlserver(self):
-        _set_mlserver_level(logging.ERROR)
+    def test_init_sets_log_level_from_kserve_predictive_server(self):
+        _set_kserve_predictive_server_level(logging.ERROR)
         model = MLModel(_make_settings())
-        assert model._mlserver_log_level == logging.ERROR
+        assert model._kserve_predictive_server_log_level == logging.ERROR
 
 
 # ---------------------------------------------------------------------------
@@ -118,34 +133,34 @@ class TestConfigureFrameworkLogger:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_lightgbm"),
-    reason="mlserver-lightgbm not installed",
+    not _can_import("kserve_predictive_server_lightgbm"),
+    reason="kserve-predictive-server-lightgbm not installed",
 )
 class TestLGBMConfigureFrameworkLogger:
-    def test_registers_mlserver_lightgbm_logger(self):
-        from mlserver_lightgbm.lightgbm import LightGBMModel
+    def test_registers_kserve_predictive_server_lightgbm_logger(self):
+        from kserve_predictive_server_lightgbm.lightgbm import LightGBMModel
 
         settings = _make_settings()
-        with patch("mlserver_lightgbm.lightgbm.lgb") as mock_lgb:
+        with patch("kserve_predictive_server_lightgbm.lightgbm.lgb") as mock_lgb:
             LightGBMModel(settings)
             mock_lgb.register_logger.assert_called_once()
             registered = mock_lgb.register_logger.call_args[0][0]
-            assert registered.name == "mlserver.lightgbm"
+            assert registered.name == "kserve_predictive_server.lightgbm"
 
-    def test_registered_logger_inherits_mlserver_level(self):
-        from mlserver_lightgbm.lightgbm import LightGBMModel
+    def test_registered_logger_inherits_kserve_predictive_server_level(self):
+        from kserve_predictive_server_lightgbm.lightgbm import LightGBMModel
 
-        _set_mlserver_level(logging.WARNING)
-        with patch("mlserver_lightgbm.lightgbm.lgb") as mock_lgb:
+        _set_kserve_predictive_server_level(logging.WARNING)
+        with patch("kserve_predictive_server_lightgbm.lightgbm.lgb") as mock_lgb:
             LightGBMModel(settings=_make_settings())
             lgb_logger = mock_lgb.register_logger.call_args[0][0]
         assert lgb_logger.level == logging.WARNING
         assert lgb_logger.getEffectiveLevel() == logging.WARNING
 
     def test_registered_logger_has_info_and_warning(self):
-        from mlserver_lightgbm.lightgbm import LightGBMModel
+        from kserve_predictive_server_lightgbm.lightgbm import LightGBMModel
 
-        with patch("mlserver_lightgbm.lightgbm.lgb") as mock_lgb:
+        with patch("kserve_predictive_server_lightgbm.lightgbm.lgb") as mock_lgb:
             LightGBMModel(settings=_make_settings())
             registered = mock_lgb.register_logger.call_args[0][0]
         for method in ("info", "warning"):
@@ -158,13 +173,13 @@ class TestLGBMConfigureFrameworkLogger:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_xgboost"),
-    reason="mlserver-xgboost not installed",
+    not _can_import("kserve_predictive_server_xgboost"),
+    reason="kserve-predictive-server-xgboost not installed",
 )
 class TestXGBoostVerbosityMapping:
     @pytest.fixture(autouse=True)
     def _mapping(self):
-        from mlserver_xgboost.xgboost import _XGB_VERBOSITY
+        from kserve_predictive_server_xgboost.xgboost import _XGB_VERBOSITY
 
         self.mapping = _XGB_VERBOSITY
 
@@ -187,18 +202,18 @@ class TestXGBoostVerbosityMapping:
         assert self.mapping[level] == expected
 
     def test_configure_calls_set_config(self):
-        from mlserver_xgboost.xgboost import XGBoostModel
+        from kserve_predictive_server_xgboost.xgboost import XGBoostModel
 
-        with patch("mlserver_xgboost.xgboost.xgb") as mock_xgb:
-            _set_mlserver_level(logging.WARNING)
+        with patch("kserve_predictive_server_xgboost.xgboost.xgb") as mock_xgb:
+            _set_kserve_predictive_server_level(logging.WARNING)
             XGBoostModel(settings=_make_settings())
             mock_xgb.set_config.assert_called_once_with(verbosity=1)
 
     def test_configure_sets_python_xgboost_logger(self):
-        from mlserver_xgboost.xgboost import XGBoostModel
+        from kserve_predictive_server_xgboost.xgboost import XGBoostModel
 
-        with patch("mlserver_xgboost.xgboost.xgb"):
-            _set_mlserver_level(logging.ERROR)
+        with patch("kserve_predictive_server_xgboost.xgboost.xgb"):
+            _set_kserve_predictive_server_level(logging.ERROR)
             XGBoostModel(settings=_make_settings())
             assert logging.getLogger("xgboost").level == logging.ERROR
 
@@ -209,13 +224,13 @@ class TestXGBoostVerbosityMapping:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_onnx"),
-    reason="mlserver-onnx not installed",
+    not _can_import("kserve_predictive_server_onnx"),
+    reason="kserve-predictive-server-onnx not installed",
 )
 class TestOnnxLogSeverityMapping:
     @pytest.fixture(autouse=True)
     def _mapping(self):
-        from mlserver_onnx.utils import _ORT_LOG_SEVERITY
+        from kserve_predictive_server_onnx.utils import _ORT_LOG_SEVERITY
 
         self.mapping = _ORT_LOG_SEVERITY
 
@@ -233,21 +248,21 @@ class TestOnnxLogSeverityMapping:
         assert self.mapping[level] == expected
 
     def test_unknown_level_falls_back_to_info(self):
-        from mlserver_onnx.utils import _ORT_LOG_SEVERITY
+        from kserve_predictive_server_onnx.utils import _ORT_LOG_SEVERITY
 
         assert _ORT_LOG_SEVERITY.get(99, 1) == 1
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_onnx"),
-    reason="mlserver-onnx not installed",
+    not _can_import("kserve_predictive_server_onnx"),
+    reason="kserve-predictive-server-onnx not installed",
 )
 class TestOnnxBuildSessionOptions:
     """Tests for explicit per-model severity and user-override semantics."""
 
     def test_returns_session_options_when_settings_none(self):
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _build_session_options
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _build_session_options
         import onnxruntime as ort
 
         settings = OnnxSettings(session_options=None)
@@ -255,12 +270,12 @@ class TestOnnxBuildSessionOptions:
         assert isinstance(result, ort.SessionOptions)
         assert result.log_severity_level == ort.SessionOptions().log_severity_level
 
-    def test_auto_sets_log_severity_from_mlserver_level(self):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _build_session_options
+    def test_auto_sets_log_severity_from_kserve_predictive_server_level(self):
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _build_session_options
 
-        _set_mlserver_level(logging.DEBUG)
+        _set_kserve_predictive_server_level(logging.DEBUG)
         settings = OnnxSettings(session_options=None)
         result = _build_session_options(
             settings, log_severity=OnnxModel(_make_settings())._ort_log_severity
@@ -268,11 +283,11 @@ class TestOnnxBuildSessionOptions:
         assert result.log_severity_level == 0  # DEBUG → 0
 
     def test_auto_sets_warning_severity(self):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _build_session_options
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _build_session_options
 
-        _set_mlserver_level(logging.WARNING)
+        _set_kserve_predictive_server_level(logging.WARNING)
         settings = OnnxSettings(session_options=None)
         result = _build_session_options(
             settings, log_severity=OnnxModel(_make_settings())._ort_log_severity
@@ -280,11 +295,11 @@ class TestOnnxBuildSessionOptions:
         assert result.log_severity_level == 2  # WARNING → 2
 
     def test_respects_user_supplied_log_severity(self):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _build_session_options
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _build_session_options
 
-        _set_mlserver_level(logging.DEBUG)
+        _set_kserve_predictive_server_level(logging.DEBUG)
         settings = OnnxSettings(session_options={"log_severity_level": 4})
         result = _build_session_options(
             settings, log_severity=OnnxModel(_make_settings())._ort_log_severity
@@ -292,11 +307,11 @@ class TestOnnxBuildSessionOptions:
         assert result.log_severity_level == 4  # user override wins
 
     def test_auto_sets_when_other_session_options_present(self):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _build_session_options
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _build_session_options
 
-        _set_mlserver_level(logging.ERROR)
+        _set_kserve_predictive_server_level(logging.ERROR)
         settings = OnnxSettings(session_options={"inter_op_num_threads": 2})
         result = _build_session_options(
             settings, log_severity=OnnxModel(_make_settings())._ort_log_severity
@@ -306,16 +321,16 @@ class TestOnnxBuildSessionOptions:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_onnx"),
-    reason="mlserver-onnx not installed",
+    not _can_import("kserve_predictive_server_onnx"),
+    reason="kserve-predictive-server-onnx not installed",
 )
 class TestOnnxApplySessionConfigEntries:
     """Tests for _apply_session_config_entries."""
 
     def test_noop_when_entries_none(self):
         import onnxruntime as ort
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _apply_session_config_entries
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _apply_session_config_entries
 
         options = ort.SessionOptions()
         settings = OnnxSettings(session_config_entries=None)
@@ -324,8 +339,8 @@ class TestOnnxApplySessionConfigEntries:
 
     def test_applies_config_entries(self):
         import onnxruntime as ort
-        from mlserver_onnx.settings import OnnxSettings
-        from mlserver_onnx.utils import _apply_session_config_entries
+        from kserve_predictive_server_onnx.settings import OnnxSettings
+        from kserve_predictive_server_onnx.utils import _apply_session_config_entries
 
         options = ort.SessionOptions()
         settings = OnnxSettings(
@@ -339,31 +354,32 @@ class TestOnnxApplySessionConfigEntries:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_onnx"),
-    reason="mlserver-onnx not installed",
+    not _can_import("kserve_predictive_server_onnx"),
+    reason="kserve-predictive-server-onnx not installed",
 )
 class TestOnnxConfigureFrameworkLogger:
     """Verify OnnxModel._configure_framework_logger() stores per-session severity."""
 
     def test_does_not_call_global_api(self):
-        from mlserver_onnx.onnx import OnnxModel
+        from kserve_predictive_server_onnx.onnx import OnnxModel
 
-        with patch("mlserver_onnx.onnx.ort") as mock_ort:
+        with patch("kserve_predictive_server_onnx.onnx.ort") as mock_ort:
             settings = _make_settings()
             OnnxModel(settings)
             assert not mock_ort.set_default_logger_severity.called
 
     @pytest.mark.parametrize("override", [None, 4])
     async def test_load_uses_each_models_captured_severity(self, mocker, override):
-        from mlserver.settings import ModelParameters
-        from mlserver_onnx.onnx import OnnxModel
+        from kserve_predictive_server.settings import ModelParameters
+        from kserve_predictive_server_onnx.onnx import OnnxModel
 
         mocker.patch(
-            "mlserver_onnx.onnx.get_model_uri", AsyncMock(return_value="model.onnx")
+            "kserve_predictive_server_onnx.onnx.get_model_uri",
+            AsyncMock(return_value="model.onnx"),
         )
-        mocker.patch("mlserver_onnx.onnx.onnx.load")
+        mocker.patch("kserve_predictive_server_onnx.onnx.onnx.load")
         mocker.patch(
-            "mlserver_onnx.onnx._extract_metadata",
+            "kserve_predictive_server_onnx.onnx._extract_metadata",
             return_value={"inputs": [], "outputs": []},
         )
         session = MagicMock()
@@ -372,24 +388,25 @@ class TestOnnxConfigureFrameworkLogger:
         session.get_inputs.return_value = [SimpleNamespace(name="input")]
         session.get_outputs.return_value = [SimpleNamespace(name="output")]
         constructor = mocker.patch(
-            "mlserver_onnx.onnx.ort.InferenceSession", return_value=session
+            "kserve_predictive_server_onnx.onnx.ort.InferenceSession",
+            return_value=session,
         )
         extra = (
             {"session_options": {"log_severity_level": override}}
             if override is not None
             else {}
         )
-        _set_mlserver_level(logging.DEBUG)
+        _set_kserve_predictive_server_level(logging.DEBUG)
         first = OnnxModel(
             _make_settings("first", parameters=ModelParameters(extra=extra))
         )
-        _set_mlserver_level(logging.ERROR)
+        _set_kserve_predictive_server_level(logging.ERROR)
         second = OnnxModel(
             _make_settings("second", parameters=ModelParameters(extra=extra))
         )
         # Changing the logger after construction must not change either model's
         # session severity when loading is deferred until later.
-        _set_mlserver_level(logging.WARNING)
+        _set_kserve_predictive_server_level(logging.WARNING)
         assert await first.load()
         assert await second.load()
         severities = [
@@ -400,8 +417,8 @@ class TestOnnxConfigureFrameworkLogger:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_onnx"),
-    reason="mlserver-onnx not installed",
+    not _can_import("kserve_predictive_server_onnx"),
+    reason="kserve-predictive-server-onnx not installed",
 )
 class TestOnnxProviderFallbackLogging:
     """Tests for provider mismatch warning in OnnxModel.load()."""
@@ -432,13 +449,15 @@ class TestOnnxProviderFallbackLogging:
         """Patch all externals so OnnxModel.load() runs without a model file."""
         patches = [
             patch(
-                "mlserver_onnx.onnx.get_model_uri",
+                "kserve_predictive_server_onnx.onnx.get_model_uri",
                 new_callable=AsyncMock,
                 return_value="/fake/model.onnx",
             ),
-            patch("mlserver_onnx.onnx.onnx.load", return_value=MagicMock()),
             patch(
-                "mlserver_onnx.onnx._extract_metadata",
+                "kserve_predictive_server_onnx.onnx.onnx.load", return_value=MagicMock()
+            ),
+            patch(
+                "kserve_predictive_server_onnx.onnx._extract_metadata",
                 return_value={"inputs": [], "outputs": []},
             ),
         ]
@@ -448,8 +467,8 @@ class TestOnnxProviderFallbackLogging:
             p.stop()
 
     async def test_logs_warning_on_provider_mismatch(self, _patch_onnx_load, caplog):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver.settings import ModelSettings, ModelParameters
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server.settings import ModelSettings, ModelParameters
 
         mock_session = self._make_mock_session(
             active_providers=["CPUExecutionProvider"]
@@ -464,17 +483,18 @@ class TestOnnxProviderFallbackLogging:
         model = OnnxModel(settings)
 
         with patch(
-            "mlserver_onnx.onnx.ort.InferenceSession", return_value=mock_session
+            "kserve_predictive_server_onnx.onnx.ort.InferenceSession",
+            return_value=mock_session,
         ):
-            with caplog.at_level(logging.WARNING, logger="mlserver"):
+            with caplog.at_level(logging.WARNING, logger="kserve_predictive_server"):
                 await model.load()
 
         assert "requested providers" in caplog.text
         assert "CUDAExecutionProvider" in caplog.text
 
     async def test_no_warning_when_providers_match(self, _patch_onnx_load, caplog):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver.settings import ModelSettings, ModelParameters
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server.settings import ModelSettings, ModelParameters
 
         mock_session = self._make_mock_session(
             active_providers=["CPUExecutionProvider"]
@@ -487,9 +507,10 @@ class TestOnnxProviderFallbackLogging:
         model = OnnxModel(settings)
 
         with patch(
-            "mlserver_onnx.onnx.ort.InferenceSession", return_value=mock_session
+            "kserve_predictive_server_onnx.onnx.ort.InferenceSession",
+            return_value=mock_session,
         ):
-            with caplog.at_level(logging.WARNING, logger="mlserver"):
+            with caplog.at_level(logging.WARNING, logger="kserve_predictive_server"):
                 await model.load()
 
         assert "requested providers" not in caplog.text
@@ -497,8 +518,8 @@ class TestOnnxProviderFallbackLogging:
     async def test_no_warning_when_ort_adds_cpu_fallback(
         self, _patch_onnx_load, caplog
     ):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver.settings import ModelSettings, ModelParameters
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server.settings import ModelSettings, ModelParameters
 
         mock_session = self._make_mock_session(
             active_providers=["CUDAExecutionProvider", "CPUExecutionProvider"]
@@ -511,16 +532,17 @@ class TestOnnxProviderFallbackLogging:
         model = OnnxModel(settings)
 
         with patch(
-            "mlserver_onnx.onnx.ort.InferenceSession", return_value=mock_session
+            "kserve_predictive_server_onnx.onnx.ort.InferenceSession",
+            return_value=mock_session,
         ):
-            with caplog.at_level(logging.WARNING, logger="mlserver"):
+            with caplog.at_level(logging.WARNING, logger="kserve_predictive_server"):
                 await model.load()
 
         assert "requested providers" not in caplog.text
 
     async def test_logs_info_with_active_providers(self, _patch_onnx_load, caplog):
-        from mlserver_onnx.onnx import OnnxModel
-        from mlserver.settings import ModelSettings
+        from kserve_predictive_server_onnx.onnx import OnnxModel
+        from kserve_predictive_server.settings import ModelSettings
 
         mock_session = self._make_mock_session(
             active_providers=["CPUExecutionProvider"]
@@ -532,9 +554,10 @@ class TestOnnxProviderFallbackLogging:
         model = OnnxModel(settings)
 
         with patch(
-            "mlserver_onnx.onnx.ort.InferenceSession", return_value=mock_session
+            "kserve_predictive_server_onnx.onnx.ort.InferenceSession",
+            return_value=mock_session,
         ):
-            with caplog.at_level(logging.INFO, logger="mlserver"):
+            with caplog.at_level(logging.INFO, logger="kserve_predictive_server"):
                 await model.load()
 
         assert "loaded with execution providers" in caplog.text
@@ -547,8 +570,8 @@ class TestOnnxProviderFallbackLogging:
 
 
 @pytest.mark.skipif(
-    not _can_import("mlserver_sklearn"),
-    reason="mlserver-sklearn not installed",
+    not _can_import("kserve_predictive_server_sklearn"),
+    reason="kserve-predictive-server-sklearn not installed",
 )
 class TestSklearnConfigureFrameworkLogger:
     @pytest.fixture(autouse=True)
@@ -558,9 +581,9 @@ class TestSklearnConfigureFrameworkLogger:
         logging.getLogger("joblib").setLevel(logging.NOTSET)
 
     def test_sets_sklearn_and_joblib_levels(self):
-        from mlserver_sklearn.sklearn import SKLearnModel
+        from kserve_predictive_server_sklearn.sklearn import SKLearnModel
 
-        _set_mlserver_level(logging.WARNING)
+        _set_kserve_predictive_server_level(logging.WARNING)
         SKLearnModel(settings=_make_settings())
         assert logging.getLogger("sklearn").level == logging.WARNING
         assert logging.getLogger("joblib").level == logging.WARNING

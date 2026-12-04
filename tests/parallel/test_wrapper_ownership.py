@@ -1,15 +1,29 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Worker acknowledgements do not publish a candidate whose wrapper failed."""
 
 import asyncio
 
 import pytest
 
-from mlserver.parallel.errors import WorkerError
-from mlserver.parallel.dispatcher import DispatchUpdateSettlement
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.registry import InferencePoolRegistry
-from mlserver.errors import ModelLoadError, ModelUnloadError
-from mlserver.registry import MultiModelRegistry
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.parallel.dispatcher import DispatchUpdateSettlement
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.registry import InferencePoolRegistry
+from kserve_predictive_server.errors import ModelLoadError, ModelUnloadError
+from kserve_predictive_server.registry import MultiModelRegistry
 from tests.fixtures import SumModel
 
 
@@ -88,8 +102,6 @@ async def test_native_wrapper_failure_cannot_publish_through_retry_or_unload(
     # replay and retry publication.
     # Method: Mark committed/abandoned/retried settings, fault wrapping, await recovery
     # and query actual worker metadata across unload or retry.
-    if transport == "zmq":
-        pytest.importorskip("zmq")
     settings.parallel_inference_transport = transport
     settings.parallel_workers = 1
     settings.model_operation_timeout = 10

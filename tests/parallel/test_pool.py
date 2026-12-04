@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import os
 import pytest
 import asyncio
@@ -5,31 +22,38 @@ import numpy as np
 from copy import deepcopy
 from unittest.mock import Mock
 
-from mlserver.errors import MLServerError, ModelLoadError
-from mlserver.model import MLModel
-from mlserver.settings import Settings, ModelSettings
-from mlserver.types import InferenceRequest
-from mlserver.codecs import NumpyCodec, StringCodec
-from mlserver.parallel.pool import (
+from kserve_predictive_server.errors import KServePredictiveServerError, ModelLoadError
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.settings import Settings, ModelSettings
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.codecs import NumpyCodec, StringCodec
+from kserve_predictive_server.parallel.pool import (
     InferencePool,
     WorkerRegistry,
     _RecoveryObservers,
 )
-from mlserver.parallel.dispatcher import Dispatcher, DispatchUpdateSettlement
-from mlserver.parallel.errors import NoWorkersAvailable, WorkerError, WorkerStop
-from mlserver.parallel.messages import (
+from kserve_predictive_server.parallel.dispatcher import (
+    Dispatcher,
+    DispatchUpdateSettlement,
+)
+from kserve_predictive_server.parallel.errors import (
+    NoWorkersAvailable,
+    WorkerError,
+    WorkerStop,
+)
+from kserve_predictive_server.parallel.messages import (
     ModelLoadSettlementMessage,
     ModelUpdateMessage,
     ModelUpdateType,
 )
-from mlserver.registry import (
+from kserve_predictive_server.registry import (
     MultiModelRegistry,
     _LoadOutcome,
     _ModelLoadHook,
     _model_load_hook,
 )
-from mlserver.parallel.worker import Worker
-from mlserver.parallel.errors import InferencePoolUnavailable
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.parallel.errors import InferencePoolUnavailable
 
 from ..fixtures import ErrorModel, SumModel
 from ..utils import wait_for_event_or_task
@@ -324,11 +348,14 @@ async def test_load_error(
     load_error_model: MLModel,
 ):
     assert len(inference_pool._worker_registry) == 0
-    with pytest.raises(MLServerError) as excinfo:
+    with pytest.raises(KServePredictiveServerError) as excinfo:
         await inference_pool.load_model(load_error_model)
 
     assert len(inference_pool._worker_registry) == 0
-    expected_msg = f"mlserver.errors.MLServerError: {ErrorModel.error_message}"
+    expected_msg = (
+        "kserve_predictive_server.errors.KServePredictiveServerError: "
+        f"{ErrorModel.error_message}"
+    )
     assert str(excinfo.value) == expected_msg
 
 
@@ -350,7 +377,9 @@ async def test_start_worker_waits_for_load_lock(
         "dispatch_update",
         side_effect=controlled_dispatch,
     )
-    mocker.patch("mlserver.parallel.pool._spawn_worker", return_value=worker)
+    mocker.patch(
+        "kserve_predictive_server.parallel.pool._spawn_worker", return_value=worker
+    )
 
     async def replay_worker(_worker):
         return None
@@ -497,7 +526,9 @@ async def test_start_worker_cancellation_settles_startup(
         replay_started.set()
         await release_replay.wait()
 
-    mocker.patch("mlserver.parallel.pool._spawn_worker", return_value=worker)
+    mocker.patch(
+        "kserve_predictive_server.parallel.pool._spawn_worker", return_value=worker
+    )
     mocker.patch.object(inference_pool, "_replay_worker", side_effect=controlled_replay)
 
     start_task = asyncio.create_task(inference_pool._start_worker())
@@ -520,7 +551,9 @@ async def test_start_worker_replay_failure_kills_replacement(
     async def replay_worker(_worker):
         raise RuntimeError("replay failed")
 
-    mocker.patch("mlserver.parallel.pool._spawn_worker", return_value=worker)
+    mocker.patch(
+        "kserve_predictive_server.parallel.pool._spawn_worker", return_value=worker
+    )
     mocker.patch.object(inference_pool, "_replay_worker", new=replay_worker)
 
     with pytest.raises(RuntimeError, match="replay failed"):

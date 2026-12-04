@@ -1,9 +1,25 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Serving ONNX models
 
-Out of the box, `mlserver` supports the deployment and serving of `onnx` models.
+Out of the box, `kserve_predictive_server` supports the deployment and serving of `onnx` models.
 By default, it will assume that these models have been [serialised as ONNX format files](https://onnx.ai/onnx/intro/converters.html).
 
-In this example, we will cover how we can create and serialise a simple ONNX model, to then serve it using `mlserver`.
+In this example, we will cover how we can create and serialise a simple ONNX model, to then serve it using `kserve_predictive_server`.
 
 
 ## Training
@@ -93,7 +109,7 @@ print(f"Model saved as {model_file_name}")
 
 ## Serving
 
-Now that we have trained and saved our model, the next step will be to serve it using `mlserver`. 
+Now that we have trained and saved our model, the next step will be to serve it using `kserve-predictive-server`.
 For that, we will need to create 2 configuration files: 
 
 - `settings.json`: holds the configuration of our server (e.g. ports, log level, etc.).
@@ -120,7 +136,7 @@ For that, we will need to create 2 configuration files:
 %%writefile model-settings.json
 {
     "name": "linear-model",
-    "implementation": "mlserver_onnx.OnnxModel",
+    "implementation": "kserve_predictive_server_onnx.OnnxModel",
     "parameters": {
         "uri": "./linear-model.onnx",
         "version": "v0.1.0"
@@ -131,10 +147,10 @@ For that, we will need to create 2 configuration files:
 
 ### Start serving our model
 
-Now that we have our config in-place, we can start the server by running `mlserver start .`. This needs to either be ran from the same directory where our config files are or pointing to the folder where they are.
+Now that we have our config in-place, we can start the server by running `kserve-predictive-server start .`. This needs to either be ran from the same directory where our config files are or pointing to the folder where they are.
 
 ```shell
-mlserver start .
+kserve-predictive-server start .
 ```
 
 Since this command will start the server and block the terminal, waiting for requests, this will need to be ran in the background on a separate terminal.
@@ -142,10 +158,10 @@ Since this command will start the server and block the terminal, waiting for req
 
 ### Send test inference request
 
-We now have our model being served by `mlserver`.
+We now have our model being served by `kserve_predictive_server`.
 To make sure that everything is working as expected, let's send a request from our test set.
 
-The request input `name` must match the ONNX model's input name (we used `"input"` in the export above). For that, we can use the Python types that `mlserver` provides out of box, or we can build our request manually.
+The request input `name` must match the ONNX model's input name (we used `"input"` in the export above). For that, we can use the Python types that `kserve_predictive_server` provides out of box, or we can build our request manually.
 
 
 
@@ -176,7 +192,7 @@ print(f"Actual: {y_test[0]:.4f}")
 
 ### Requesting specific outputs
 
-ONNX models expose named outputs. By default, MLServer returns the first output
+ONNX models expose named outputs. By default, KServe Predictive Server returns the first output
 using the `predict` alias. To request a specific output, define it explicitly.
 
 Example request:
@@ -213,7 +229,7 @@ Example configuration:
 %%writefile model-settings.json
 {
   "name": "linear-model",
-  "implementation": "mlserver_onnx.OnnxModel",
+  "implementation": "kserve_predictive_server_onnx.OnnxModel",
   "parameters": {
     "uri": "./linear-model.onnx",
     "version": "v0.1.0",

@@ -1,3 +1,19 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # ADR-0001: V2 Inference Protocol as the Wire Format
 
 ## Status
@@ -6,7 +22,7 @@ Accepted
 
 ## Context
 
-MLServer needs a standardised wire format for inference requests and responses
+KServe Predictive Server needs a standardised wire format for inference requests and responses
 that works across REST and gRPC transports.  The landscape in 2020 offered
 several options:
 
@@ -26,7 +42,7 @@ The V2 protocol (now called the Open Inference Protocol) provides:
 
 ## Decision
 
-Adopt the V2 Inference Protocol as MLServer's sole wire format for both
+Adopt the V2 Inference Protocol as KServe Predictive Server's sole wire format for both
 REST (JSON over HTTP) and gRPC (protobuf) transports.
 
 All internal types (`InferenceRequest`, `InferenceResponse`, `RequestInput`,

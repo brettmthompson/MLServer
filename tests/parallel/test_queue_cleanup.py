@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Real pipe backpressure while a worker is blocked in native preparation."""
 
 import asyncio
@@ -9,9 +23,9 @@ from multiprocessing import get_context
 
 import pytest
 
-from mlserver.parallel.messages import ModelRequestMessage
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.worker import Worker
+from kserve_predictive_server.parallel.messages import ModelRequestMessage
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.worker import Worker
 
 from tests.fixtures import SumModel
 
@@ -73,7 +87,7 @@ async def test_retirement_does_not_race_feeder_connection_close(
     # retirement.
     # Method: Pause inside actual descriptor cleanup after a real child exits, observe
     # the competing lock attempt, then release and count native close calls.
-    from mlserver.parallel import worker as worker_module
+    from kserve_predictive_server.parallel import worker as worker_module
 
     # Observe both contenders before either can win native descriptor cleanup.
     # The production lock, when present, is still a real threading lock.

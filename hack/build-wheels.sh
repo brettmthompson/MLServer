@@ -1,4 +1,21 @@
 #!/usr/bin/env bash
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 
 set -o nounset
 set -o errexit
@@ -40,15 +57,15 @@ _main() {
     popd
   fi
 
-  # Build MLServer
-  echo "---> Building MLServer wheel"
+  # Build KServe Predictive Server
+  echo "---> Building KServe Predictive Server wheel"
   _buildWheel . $_outputPath
 
   if [ -n "$_runtimes" ]; then
     for _runtime_name in $_runtimes; do
       local _runtime_path="$ROOT_FOLDER/runtimes/$_runtime_name"
       if [ -d "$_runtime_path" ]; then
-        echo "---> Building MLServer runtime: '$_runtime_name'"
+        echo "---> Building KServe Predictive Server runtime: '$_runtime_name'"
         _buildWheel "$_runtime_path" "$_outputPath"
       else
         echo "Warning: runtime '$_runtime_name' does not exist in $ROOT_FOLDER/runtimes/"
@@ -56,7 +73,7 @@ _main() {
     done
   else
     for _runtime in "$ROOT_FOLDER/runtimes/"*; do
-      echo "---> Building MLServer runtime: '$_runtime'"
+      echo "---> Building KServe Predictive Server runtime: '$_runtime'"
       _buildWheel $_runtime $_outputPath
     done
   fi

@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 import random
@@ -5,17 +22,17 @@ import random
 from collections.abc import Generator
 from prometheus_client import Histogram
 
-from mlserver.settings import ModelSettings, ModelParameters
-from mlserver.metrics.registry import MetricsRegistry
-from mlserver.metrics.errors import InvalidModelContext
-from mlserver.metrics.context import (
+from kserve_predictive_server.settings import ModelSettings, ModelParameters
+from kserve_predictive_server.metrics.registry import MetricsRegistry
+from kserve_predictive_server.metrics.errors import InvalidModelContext
+from kserve_predictive_server.metrics.context import (
     MODEL_NAME_LABEL,
     MODEL_VERSION_LABEL,
     register,
     log,
     _get_labels_from_context,
 )
-from mlserver.context import model_context
+from kserve_predictive_server.context import model_context
 
 from ..fixtures import SumModel
 

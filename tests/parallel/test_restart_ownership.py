@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """A dependency wait retains replacement capacity without retrying bad replay."""
 
 import asyncio
@@ -5,9 +19,9 @@ from pathlib import Path
 
 import pytest
 
-from mlserver.parallel.messages import ModelUpdateType
-from mlserver.parallel.pool import InferencePool
-from mlserver.registry import MultiModelRegistry
+from kserve_predictive_server.parallel.messages import ModelUpdateType
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.registry import MultiModelRegistry
 from tests.fixtures import SumModel
 
 from .test_lifecycle_recovery import (
@@ -65,7 +79,7 @@ async def test_restart_dependency_retains_capacity_or_joins_close(
         asyncio.Event(),
     )
     original_start, original_close = pool._start_worker, pool._close
-    from mlserver.parallel import pool as pool_module
+    from kserve_predictive_server.parallel import pool as pool_module
 
     original_spawn = pool_module._spawn_worker
     monkeypatch.setattr(pool_module.random, "uniform", lambda *_: 0)
@@ -220,7 +234,7 @@ async def test_close_during_native_start_joins_restart_owner(
     pool = InferencePool(settings, on_worker_load=[pause_replay])
     await pool.start()
     original_workers = list(pool._workers.values())
-    from mlserver.parallel import pool as pool_module
+    from kserve_predictive_server.parallel import pool as pool_module
 
     original_spawn = pool_module._spawn_worker
     spawned = []
@@ -306,7 +320,7 @@ async def test_failed_restart_is_bounded_observable_and_not_retried(
     incoming = sum_model_settings.model_copy(deep=True)
     incoming.parameters.extra["restart_failure_marker"] = str(marker)
     model = await pool.load_model(SumModel(incoming))
-    from mlserver.parallel import pool as pool_module
+    from kserve_predictive_server.parallel import pool as pool_module
 
     original_spawn, original_restart = (
         pool_module._spawn_worker,

@@ -1,13 +1,30 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 
 from collections.abc import AsyncGenerator
 
-from mlserver.errors import MLServerError
-from mlserver.handlers.custom import get_custom_handlers
-from mlserver.types import InferenceRequest, MetadataModelResponse
-from mlserver.model import MLModel
-from mlserver.settings import ModelSettings
-from mlserver.parallel.pool import InferencePool
+from kserve_predictive_server.errors import KServePredictiveServerError
+from kserve_predictive_server.handlers.custom import get_custom_handlers
+from kserve_predictive_server.types import InferenceRequest, MetadataModelResponse
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.settings import ModelSettings
+from kserve_predictive_server.parallel.pool import InferencePool
 
 from ..fixtures import ErrorModel
 
@@ -39,10 +56,13 @@ async def test_predict_error(
     error_model: MLModel,
     inference_request: InferenceRequest,
 ):
-    with pytest.raises(MLServerError) as excinfo:
+    with pytest.raises(KServePredictiveServerError) as excinfo:
         await error_model.predict(inference_request)
 
-    expected_msg = f"mlserver.errors.MLServerError: {ErrorModel.error_message}"
+    expected_msg = (
+        "kserve_predictive_server.errors.KServePredictiveServerError: "
+        f"{ErrorModel.error_message}"
+    )
     assert str(excinfo.value) == expected_msg
 
 

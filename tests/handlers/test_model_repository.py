@@ -1,18 +1,35 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 from unittest.mock import patch
 
-from mlserver.errors import (
+from kserve_predictive_server.errors import (
     ModelLoadError,
     ModelNotFound,
     ModelUnloadError,
-    MLServerError,
+    KServePredictiveServerError,
 )
-from mlserver.registry import MultiModelRegistry
-from mlserver.parallel.errors import WorkerError
-from mlserver.handlers import ModelRepositoryHandlers
-from mlserver.settings import ModelSettings, ModelParameters
-from mlserver.types import RepositoryIndexRequest, State
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.handlers import ModelRepositoryHandlers
+from kserve_predictive_server.settings import ModelSettings, ModelParameters
+from kserve_predictive_server.types import RepositoryIndexRequest, State
 
 from ..fixtures import ErrorModel, SumModel
 
@@ -65,7 +82,7 @@ async def test_index_initial_load_failure(
     mocker.patch.object(model_repository, "list", return_value=catalog)
     request = RepositoryIndexRequest()
 
-    with pytest.raises(MLServerError):
+    with pytest.raises(KServePredictiveServerError):
         await handlers.load(candidate.name)
     with pytest.raises(ModelNotFound):
         await handlers.unload(candidate.name)
@@ -82,12 +99,12 @@ async def test_index_initial_load_failure(
     assert not (await handlers.index(request)).root
     catalog.append(candidate)
     assert (await handlers.index(request))[0].reason == ""
-    with pytest.raises(MLServerError):
+    with pytest.raises(KServePredictiveServerError):
         await handlers.load(candidate.name)
     working = sum_model_settings.model_copy(deep=True)
     working.parameters.version = version
     await registry.load(working)
-    with pytest.raises(MLServerError):
+    with pytest.raises(KServePredictiveServerError):
         await handlers.load(candidate.name)
     (item,) = await handlers.index(request)
     assert (item.state, item.reason) == (State.READY, "")
@@ -104,7 +121,7 @@ async def test_index_keeps_last_failure_during_retry(
     handlers = ModelRepositoryHandlers(model_repository, registry)
     mocker.patch.object(model_repository, "list", return_value=[settings])
     request = RepositoryIndexRequest()
-    with pytest.raises(MLServerError, match=ErrorModel.error_message):
+    with pytest.raises(KServePredictiveServerError, match=ErrorModel.error_message):
         await handlers.load(settings.name)
 
     retry_error = "retry failed: " + "x" * 8192
@@ -113,7 +130,7 @@ async def test_index_keeps_last_failure_during_retry(
         (row,) = await handlers.index(request)
         assert (row.state, row.reason) == (State.LOADING, "")
         assert registry.has_load_failure(settings)
-        raise MLServerError(retry_error)
+        raise KServePredictiveServerError(retry_error)
 
     initialiser = registry._model_initialiser
 
@@ -123,7 +140,7 @@ async def test_index_keeps_last_failure_during_retry(
         return model
 
     mocker.patch.object(registry, "_model_initialiser", side_effect=initialise_retry)
-    with pytest.raises(MLServerError) as failure:
+    with pytest.raises(KServePredictiveServerError) as failure:
         await handlers.load(settings.name)
     assert str(failure.value) == retry_error
     (row,) = await handlers.index(request)
@@ -139,7 +156,7 @@ async def test_successful_retry_preserves_other_models_failure(
     mocker.patch.object(model_repository, "list", return_value=[first, second])
     handlers = ModelRepositoryHandlers(model_repository, MultiModelRegistry())
     for settings in (first, second):
-        with pytest.raises(MLServerError, match=ErrorModel.error_message):
+        with pytest.raises(KServePredictiveServerError, match=ErrorModel.error_message):
             await handlers.load(settings.name)
 
     first.parameters.load_error = False
@@ -290,7 +307,7 @@ async def test_unload_preserves_sibling_load_failures(model_repository, mocker):
     for settings in catalog[:2]:
         await registry.load(settings)
     for settings in catalog[2:]:
-        with pytest.raises(MLServerError, match=ErrorModel.error_message):
+        with pytest.raises(KServePredictiveServerError, match=ErrorModel.error_message):
             await registry.load(settings)
 
     await handlers.unload("A")
@@ -383,11 +400,13 @@ async def test_load_stale_cleanup_attempts_all_with_failures(
     # Mock v1 to fail unload
     models = await model_registry.get_models(sum_model_settings.name)
     v1_model = [m for m in models if m.version == "v1"][0]
-    mocker.patch.object(v1_model, "unload", side_effect=MLServerError("Unload failed"))
+    mocker.patch.object(
+        v1_model, "unload", side_effect=KServePredictiveServerError("Unload failed")
+    )
 
     # Reload model from repository (v1.2.3) - should attempt
     # to cleanup all stale versions
-    from mlserver.errors import ModelUnloadError
+    from kserve_predictive_server.errors import ModelUnloadError
 
     with pytest.raises(ModelUnloadError, match="Failed to cleanup 1 of 3 stale"):
         await model_repository_handlers.load(sum_model_settings.name)

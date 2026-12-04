@@ -1,6 +1,6 @@
 {
     "name": "mushroom-xgboost",
-    "implementation": "mlserver_xgboost.XGBoostModel",
+    "implementation": "kserve_predictive_server_xgboost.XGBoostModel",
     "parameters": {
         "version": "v0.1.0"
     }

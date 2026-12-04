@@ -1,15 +1,32 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 import os
 
 from aiofiles.os import path
 
-from mlserver import metrics
-from mlserver.server import MLServer
-from mlserver.model import MLModel
-from mlserver.settings import ModelSettings
-from mlserver.types import InferenceRequest, InferenceResponse
-from mlserver.metrics.context import MODEL_NAME_LABEL
+from kserve_predictive_server import metrics
+from kserve_predictive_server.server import KServePredictiveServer
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.settings import ModelSettings
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server.metrics.context import MODEL_NAME_LABEL
 
 from ..utils import RESTClient
 from .utils import MetricsClient, find_metric
@@ -30,17 +47,19 @@ class CustomMetricsModel(MLModel):
 
 
 @pytest.fixture
-async def custom_metrics_model(mlserver: MLServer) -> MLModel:
+async def custom_metrics_model(
+    kserve_predictive_server: KServePredictiveServer,
+) -> MLModel:
     model_settings = ModelSettings(
         name="custom-metrics-model", implementation=CustomMetricsModel
     )
-    return await mlserver._model_registry.load(model_settings)
+    return await kserve_predictive_server._model_registry.load(model_settings)
 
 
 async def test_db_files(
     custom_metrics_model: MLModel,
     rest_client: RESTClient,
-    mlserver: MLServer,
+    kserve_predictive_server: KServePredictiveServer,
     inference_request: InferenceRequest,
 ):
     # Ensure each worker gets a request / response so that it can create the
@@ -49,17 +68,19 @@ async def test_db_files(
     await asyncio.gather(
         *[
             rest_client.infer(custom_metrics_model.name, inference_request)
-            for _ in range(mlserver._settings.parallel_workers)
+            for _ in range(kserve_predictive_server._settings.parallel_workers)
         ]
     )
 
-    assert mlserver._settings.parallel_workers > 0
-    ipr = mlserver._inference_pool_registry
+    assert kserve_predictive_server._settings.parallel_workers > 0
+    ipr = kserve_predictive_server._inference_pool_registry
     assert ipr is not None
     default_pool = ipr._default_pool
     assert default_pool is not None
     for pid in default_pool._workers:
-        db_file = os.path.join(mlserver._settings.metrics_dir, f"histogram_{pid}.db")
+        db_file = os.path.join(
+            kserve_predictive_server._settings.metrics_dir, f"histogram_{pid}.db"
+        )
         assert await path.isfile(db_file)
 
 

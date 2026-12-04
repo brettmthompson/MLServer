@@ -1,20 +1,41 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 from unittest.mock import Mock
 from threading import Event
 from typing import cast
 
-from mlserver.types import InferenceResponse
-from mlserver.parallel.errors import WorkerError, WorkerStop, NoWorkersAvailable
-from mlserver.parallel.dispatcher import Dispatcher
-from mlserver.parallel.messages import (
+from kserve_predictive_server.types import InferenceResponse
+from kserve_predictive_server.parallel.errors import (
+    WorkerError,
+    WorkerStop,
+    NoWorkersAvailable,
+)
+from kserve_predictive_server.parallel.dispatcher import Dispatcher
+from kserve_predictive_server.parallel.messages import (
     ModelResponseMessage,
     ModelLoadSettlementMessage,
     ModelUpdateMessage,
     ModelRequestMessage,
 )
-from mlserver.parallel.worker import Worker
-from mlserver.parallel.utils import terminate_queue
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.parallel.utils import terminate_queue
 
 
 async def test_on_worker_stop(dispatcher: Dispatcher):
@@ -868,7 +889,7 @@ async def test_late_response_cannot_resolve_newer_request(event_loop, load_messa
     # error.
     # Method: Schedule two controlled futures, cancel the old one, deliver each response
     # separately and inspect future completion plus the loop exception handler.
-    from mlserver.parallel.dispatcher import AsyncResponses
+    from kserve_predictive_server.parallel.dispatcher import AsyncResponses
 
     responses = AsyncResponses()
     worker = cast(Worker, Mock(spec=Worker, pid=1234))
@@ -920,7 +941,7 @@ async def test_cancel_after_response_resolution_is_queued():
     # cancelled future.
     # Method: Call resolve before cancel, yield to run the queued callback and inspect
     # the loop's captured exception contexts.
-    from mlserver.parallel.dispatcher import AsyncResponses
+    from kserve_predictive_server.parallel.dispatcher import AsyncResponses
 
     responses = AsyncResponses()
     worker = cast(Worker, Mock(spec=Worker, pid=12345))

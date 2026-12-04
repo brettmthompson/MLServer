@@ -1,10 +1,27 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 import platform
 
 from unittest.mock import patch
 
-from mlserver.utils import (
+from kserve_predictive_server.utils import (
     defer_cancellation,
     get_model_uri,
     extract_headers,
@@ -13,9 +30,13 @@ from mlserver.utils import (
     install_uvloop_event_loop,
     with_operation_lock,
 )
-from mlserver.version import __version__
-from mlserver.types import InferenceRequest, InferenceResponse, Parameters
-from mlserver.settings import ModelSettings, ModelParameters
+from kserve_predictive_server.version import __version__
+from kserve_predictive_server.types import (
+    InferenceRequest,
+    InferenceResponse,
+    Parameters,
+)
+from kserve_predictive_server.settings import ModelSettings, ModelParameters
 from .fixtures import SumModel
 from .utils import wait_for_event_or_task
 
@@ -151,9 +172,9 @@ def _check_uvloop_availability():
 @pytest.mark.parametrize(
     "version, expected",
     [
-        ("1.7.1+rhaiv.8", "1.7.1"),
-        ("1.7.1", "1.7.1"),
-        ("1.7.0.dev0", "1.7.0.dev0"),
+        ("0.1.0+build.8", "0.1.0"),
+        ("0.1.0", "0.1.0"),
+        ("0.1.0.dev0", "0.1.0.dev0"),
     ],
 )
 def test_get_normalized_version(version: str | None, expected: str):
@@ -572,7 +593,7 @@ async def test_owned_background_operation_has_independent_deadline():
     # parent's inherited nested context.
     # Method: Use create_task_independent inside a long-deadline launcher, synchronize
     # background entry with events and await its timeout separately.
-    from mlserver.utils import create_task_independent
+    from kserve_predictive_server.utils import create_task_independent
 
     entered = asyncio.Event()
     release = asyncio.Event()

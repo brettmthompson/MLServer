@@ -1,6 +1,6 @@
 {
     "name": "mnist-svm",
-    "implementation": "mlserver_sklearn.SKLearnModel",
+    "implementation": "kserve_predictive_server_sklearn.SKLearnModel",
     "parameters": {
         "uri": "./mnist-svm.joblib",
         "version": "v0.1.0"

@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Tests for the KServe v2 binary tensor data extension.
 
 Unit tests verify parsing and encoding correctness.  Integration tests
@@ -8,7 +22,7 @@ import numpy as np
 import orjson
 import pytest
 
-from mlserver.rest.binary import (
+from kserve_predictive_server.rest.binary import (
     _encode_output_bytes,
     BinaryTensorError,
     DATATYPE_MAP,
@@ -18,9 +32,9 @@ from mlserver.rest.binary import (
     parse_binary_request,
     resolve_binary_outputs,
 )
-from mlserver.codecs.numpy import NumpyCodec
-from mlserver.codecs.string import StringCodec
-from mlserver.types import (
+from kserve_predictive_server.codecs.numpy import NumpyCodec
+from kserve_predictive_server.codecs.string import StringCodec
+from kserve_predictive_server.types import (
     InferenceRequest,
     InferenceResponse,
     Parameters,
@@ -540,8 +554,8 @@ class TestBytesFraming:
         assert list(data) == ["hello", "world"]
 
         # ... which NumpyCodec decodes exactly like the JSON input
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.types import RequestInput
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.types import RequestInput
 
         json_equivalent = NumpyCodec.decode_input(
             RequestInput(name="s", datatype="BYTES", shape=[2], data=["hello", "world"])
@@ -573,7 +587,7 @@ class TestBytesFraming:
         # values.  Opaque elements take the object-dtype path: exact
         # values and lengths, no fixed-width truncation or NUL
         # stripping anywhere in the chain.
-        from mlserver.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
 
         elements = [b"\xff", b"abc", b"\xff\x00"]
         body, header_length = self._bytes_body(elements)
@@ -617,7 +631,7 @@ class TestBytesFraming:
     def test_utf8_trailing_nul_codec_roundtrip(self):
         # Round-6 condition 1: UTF-8 values with trailing NULs keep
         # exact element semantics (the Unicode path would strip them).
-        from mlserver.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
 
         elements = [b"a\x00", b"abc"]
         body, header_length = self._bytes_body(elements)
@@ -639,8 +653,8 @@ class TestBytesFraming:
         # object-array -> list conversion that batching preparation
         # performs, so the codec never reinterprets the elements as
         # legacy packed buffers.
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.grpc.buffers import restore_list_inputs
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.grpc.buffers import restore_list_inputs
 
         elements = [b"\xff", b"abc", b"\xff\x00"]
         body, header_length = self._bytes_body(elements)
@@ -660,9 +674,9 @@ class TestBytesFraming:
         # Adaptive batching aggregates duplicate parameters into lists
         # (True + True -> [True, True]); the logical-element mode must
         # survive aggregation, and the merged batch must decode exactly.
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.batching.requests import BatchedRequests
-        from mlserver.grpc.buffers import restore_list_inputs
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.batching.requests import BatchedRequests
+        from kserve_predictive_server.grpc.buffers import restore_list_inputs
 
         def prepared(elements):
             body, header_length = self._bytes_body(elements)
@@ -688,10 +702,10 @@ class TestBytesFraming:
         # Mixed representations share one codec mode after merge:
         # legacy packed buffers split into elements by the codec's
         # itemsize, so the merged batch decodes coherently.
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.batching.requests import BatchedRequests
-        from mlserver.grpc.buffers import restore_list_inputs
-        from mlserver.types import RequestInput
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.batching.requests import BatchedRequests
+        from kserve_predictive_server.grpc.buffers import restore_list_inputs
+        from kserve_predictive_server.types import RequestInput
 
         body, header_length = self._bytes_body([b"\xff", b"abc"])
         logical, _ = parse_binary_request(body, header_length)
@@ -714,9 +728,9 @@ class TestBytesFraming:
         assert decoded.reshape(-1).tolist() == [b"\xff", b"abc", b"\x01", b"\x02"]
 
     def test_legacy_only_batch_keeps_packed_interpretation(self):
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.batching.requests import BatchedRequests
-        from mlserver.types import RequestInput
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.batching.requests import BatchedRequests
+        from kserve_predictive_server.types import RequestInput
 
         def legacy(buffer):
             return InferenceRequest(
@@ -742,7 +756,7 @@ class TestBytesFraming:
     def _logical_prepared(self, elements, shape=None):
         import struct
 
-        from mlserver.grpc.buffers import restore_list_inputs
+        from kserve_predictive_server.grpc.buffers import restore_list_inputs
 
         raw = b"".join(struct.pack("<I", len(v)) + v for v in elements)
         header = orjson.dumps(
@@ -807,7 +821,7 @@ class TestBytesFraming:
     def test_mixed_codec_batch_preserves_standalone_values(self, other_factory, order):
         """Each entry keeps its standalone decoded values (and types)
         after merging — in both orders — and split predictions match."""
-        from mlserver.batching.requests import BatchedRequests
+        from kserve_predictive_server.batching.requests import BatchedRequests
 
         other = other_factory()
         # The logical entry mirrors the other's dimensions so the batch
@@ -842,7 +856,7 @@ class TestBytesFraming:
 
         # Prediction parity: an echo model's split response returns
         # each request its standalone values.
-        from mlserver.types import InferenceResponse, ResponseOutput
+        from kserve_predictive_server.types import InferenceResponse, ResponseOutput
 
         batcher = BatchedRequests(requests)
         echo = InferenceResponse(
@@ -879,7 +893,7 @@ class TestBytesFraming:
 
     def test_json_clients_cannot_forge_logical_elements_flag(self):
         """The sentinel is a tuple; JSON parameters produce lists."""
-        from mlserver.codecs.numpy import _has_logical_elements
+        from kserve_predictive_server.codecs.numpy import _has_logical_elements
 
         forged = RequestInput(
             name="s",
@@ -888,8 +902,8 @@ class TestBytesFraming:
             data=TensorData([b"\x01\x02"]),
             parameters=Parameters(
                 **{
-                    "_mlserver_logical_bytes_elements": [
-                        "mlserver-internal",
+                    "_kserve_predictive_server_logical_bytes_elements": [
+                        "kserve-predictive-server-internal",
                         "logical-bytes-elements",
                     ]
                 }
@@ -961,8 +975,8 @@ class TestBytesFraming:
     def test_bytes_mode_precheck_is_o1(self):
         """The batching pre-check short-circuits without per-element
         classification when no entry carries the logical-elements flag."""
-        from mlserver.batching.requests import _normalize_bytes_entries
-        from mlserver.types import RequestInput
+        from kserve_predictive_server.batching.requests import _normalize_bytes_entries
+        from kserve_predictive_server.types import RequestInput
 
         # Large legacy batch: the pre-check must not scan the data
         large_legacy = RequestInput(
@@ -981,7 +995,7 @@ class TestBytesFraming:
         # array payloads must never reach InferenceRequest.model_validate
         # (pydantic's list[Any] union branch iterates them element by
         # element — 786K iterations for an image tensor).
-        from mlserver.types import InferenceRequest
+        from kserve_predictive_server.types import InferenceRequest
 
         body, header_length = _rfdet_binary_body()
         spy = mocker.spy(InferenceRequest, "model_validate")
@@ -997,8 +1011,8 @@ class TestBytesFraming:
 
     def test_utf8_bytes_still_decode_like_json(self):
         # The UTF-8 path keeps the JSON-equivalence contract
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.types import RequestInput
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.types import RequestInput
 
         elements = [b"hello", b"world"]
         body, header_length = self._bytes_body(elements)
@@ -1059,7 +1073,7 @@ class TestBytesCodecBridge:
         # an 'S1' array becomes shape=[2,1], data=[b"\x01\x02"] (packed).
         import math
 
-        from mlserver.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
 
         values = np.array([[b"\x01"], [b"\x02"]], dtype=bytes)
         output = NumpyCodec.encode_output("s", values)
@@ -1076,7 +1090,7 @@ class TestBytesCodecBridge:
         assert elems == [b"\x01", b"\x02"]
 
     def test_str_array_output_frames_elements(self):
-        from mlserver.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
 
         values = np.array(["foo", "bar"], dtype=str)
         output = NumpyCodec.encode_output("s", values)
@@ -1091,8 +1105,8 @@ class TestBytesCodecBridge:
     def test_binary_input_decodes_like_json(self):
         import struct
 
-        from mlserver.codecs.numpy import NumpyCodec
-        from mlserver.types import RequestInput
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.types import RequestInput
 
         expected = NumpyCodec.decode_input(
             RequestInput(
@@ -1118,7 +1132,7 @@ class TestBytesCodecBridge:
 
     def test_codec_roundtrip_through_wire(self):
         # encode_output -> wire -> parse -> decode_input == original array
-        from mlserver.codecs.numpy import NumpyCodec
+        from kserve_predictive_server.codecs.numpy import NumpyCodec
 
         values = np.array([[b"\x01"], [b"\x02"]], dtype=bytes)
         output = NumpyCodec.encode_output("s", values)

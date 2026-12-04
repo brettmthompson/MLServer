@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import importlib
 import json
 from pathlib import Path
@@ -10,12 +24,12 @@ DEFAULT_IMAGE_TAG = "my-custom-image:0.1.0"
 
 @pytest.fixture
 def cli_main():
-    return importlib.import_module("mlserver.cli.main")
+    return importlib.import_module("kserve_predictive_server.cli.main")
 
 
 @pytest.fixture
 def cli_build():
-    return importlib.import_module("mlserver.cli.build")
+    return importlib.import_module("kserve_predictive_server.cli.build")
 
 
 @pytest.fixture
@@ -132,31 +146,34 @@ def test_build_fails_when_custom_implementation_is_not_allowlisted(
         result = _invoke_build(runner, cli_main)
 
     assert result.exit_code == 2
-    assert "Found non-built-in model implementations" in result.output
+    assert "Found model implementations" in result.output
     assert "custom.MyRuntime" in result.output
     assert "--allow-runtime custom.MyRuntime" in result.output
 
 
-def test_build_accepts_legacy_builtin_implementation_without_allow_runtime(
+def test_build_requires_builtin_implementation_to_be_allowlisted(
     monkeypatch, cli_main, cli_build, runner
 ):
-    captured = {}
-    _patch_build_pipeline(monkeypatch, cli_main, cli_build, captured)
+    _patch_build_pipeline(monkeypatch, cli_main, cli_build)
 
     with runner.isolated_filesystem():
         _write_model_settings_batch(
             {
                 "models/sk/model-settings.json": {
                     "name": "sk-model",
-                    "implementation": "mlserver_sklearn.sklearn.SKLearnModel",
+                    "implementation": (
+                        "kserve_predictive_server_sklearn.sklearn.SKLearnModel"
+                    ),
                 }
             }
         )
         result = _invoke_build(runner, cli_main)
 
-    assert result.exit_code == 0
-    assert result.exception is None
-    assert captured["custom_runtimes"] == []
+    assert result.exit_code == 2
+    assert "Found model implementations" in result.output
+    assert (
+        "--allow-runtime kserve_predictive_server_sklearn.SKLearnModel" in result.output
+    )
 
 
 def test_build_allows_multiple_model_settings_when_all_custom_are_allowlisted(
@@ -775,94 +792,78 @@ def test_dockerfile_dev_rejects_runtime_path(monkeypatch, cli_main, cli_build, r
     )
 
 
-def test_build_rejects_builtin_runtime_with_allow_runtime(
+def test_build_accepts_builtin_runtime_with_allow_runtime(
     monkeypatch, cli_main, cli_build, runner
 ):
     _patch_build_pipeline(monkeypatch, cli_main, cli_build)
 
     with runner.isolated_filesystem():
-        _write_runtime_py("mlserver_sklearn.py")
+        _write_runtime_py("kserve_predictive_server_sklearn.py")
         result = _invoke_build(
             runner,
             cli_main,
-            allow_runtimes=("mlserver_sklearn.SKLearnModel",),
-            runtime_paths=("mlserver_sklearn.py",),
+            allow_runtimes=("kserve_predictive_server_sklearn.SKLearnModel",),
+            runtime_paths=("kserve_predictive_server_sklearn.py",),
         )
 
-    assert result.exit_code == 2
-    assert (
-        "Built-in runtime(s) 'mlserver_sklearn.SKLearnModel' cannot be specified"
-        in result.output
-    )
-    assert "use a different module name" in result.output
+    assert result.exit_code == 0
+    assert result.exception is None
 
 
-def test_build_rejects_legacy_builtin_runtime_with_allow_runtime(
+def test_build_accepts_legacy_builtin_runtime_with_allow_runtime(
     monkeypatch, cli_main, cli_build, runner
 ):
     _patch_build_pipeline(monkeypatch, cli_main, cli_build)
 
     with runner.isolated_filesystem():
-        _write_runtime_py("mlserver_sklearn.py")
+        _write_runtime_py("kserve_predictive_server_sklearn.py")
         result = _invoke_build(
             runner,
             cli_main,
-            allow_runtimes=("mlserver_sklearn.sklearn.SKLearnModel",),
-            runtime_paths=("mlserver_sklearn.py",),
+            allow_runtimes=("kserve_predictive_server_sklearn.sklearn.SKLearnModel",),
+            runtime_paths=("kserve_predictive_server_sklearn.py",),
         )
 
-    assert result.exit_code == 2
-    assert (
-        "Built-in runtime(s) 'mlserver_sklearn.sklearn.SKLearnModel' "
-        "cannot be specified" in result.output
-    )
-    assert "use a different module name" in result.output
+    assert result.exit_code == 0
+    assert result.exception is None
 
 
-def test_dockerfile_rejects_builtin_runtime_with_allow_runtime(
+def test_dockerfile_accepts_builtin_runtime_with_allow_runtime(
     monkeypatch, cli_main, cli_build, runner
 ):
-    """Test dockerfile rejects built-in runtimes specified with --allow-runtime."""
+    """Test dockerfile accepts built-in runtimes specified with --allow-runtime."""
     _patch_build_pipeline(monkeypatch, cli_main, cli_build)
 
     with runner.isolated_filesystem():
-        _write_runtime_py("mlserver_sklearn.py")
+        _write_runtime_py("kserve_predictive_server_sklearn.py")
         result = _invoke_dockerfile(
             runner,
             cli_main,
-            allow_runtimes=("mlserver_sklearn.SKLearnModel",),
-            runtime_paths=("mlserver_sklearn.py",),
+            allow_runtimes=("kserve_predictive_server_sklearn.SKLearnModel",),
+            runtime_paths=("kserve_predictive_server_sklearn.py",),
         )
 
-    assert result.exit_code == 2
-    assert (
-        "Built-in runtime(s) 'mlserver_sklearn.SKLearnModel' cannot be specified"
-        in result.output
-    )
-    assert "use a different module name" in result.output
+    assert result.exit_code == 0
+    assert result.exception is None
 
 
-def test_dockerfile_rejects_legacy_builtin_runtime_with_allow_runtime(
+def test_dockerfile_accepts_legacy_builtin_runtime_with_allow_runtime(
     monkeypatch, cli_main, cli_build, runner
 ):
-    """Test dockerfile rejects legacy built-in runtime paths with --allow-runtime."""
+    """Test dockerfile accepts legacy built-in runtime paths with --allow-runtime."""
     _patch_build_pipeline(monkeypatch, cli_main, cli_build)
 
     with runner.isolated_filesystem():
-        _write_runtime_py("mlserver_sklearn.py")
+        _write_runtime_py("kserve_predictive_server_sklearn.py")
         result = _invoke_dockerfile(
             runner,
             cli_main,
-            allow_runtimes=("mlserver_sklearn.sklearn.SKLearnModel",),
-            runtime_paths=("mlserver_sklearn.py",),
+            allow_runtimes=("kserve_predictive_server_sklearn.sklearn.SKLearnModel",),
+            runtime_paths=("kserve_predictive_server_sklearn.py",),
         )
 
-    assert result.exit_code == 2
-    assert (
-        "Built-in runtime(s) 'mlserver_sklearn.sklearn.SKLearnModel' "
-        "cannot be specified" in result.output
-    )
-    assert "use a different module name" in result.output
+    assert result.exit_code == 0
+    assert result.exception is None
 
 
 def test_dockerfile_fails_when_custom_runtime_source_path_missing(

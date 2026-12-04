@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import importlib
 import os
 import asyncio
@@ -19,14 +33,18 @@ from aiohttp.client_exceptions import (
 )
 from aiohttp_retry import RetryClient, ExponentialRetry
 
-from mlserver.settings import ModelSettings, ModelParameters, Settings
-from mlserver.types import InferenceRequest, RepositoryIndexResponse, InferenceResponse
-from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
-from mlserver.server import MLServer
-from mlserver.utils import install_uvloop_event_loop
+from kserve_predictive_server.settings import ModelSettings, ModelParameters, Settings
+from kserve_predictive_server.types import (
+    InferenceRequest,
+    RepositoryIndexResponse,
+    InferenceResponse,
+)
+from kserve_predictive_server.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
+from kserve_predictive_server.server import KServePredictiveServer
+from kserve_predictive_server.utils import install_uvloop_event_loop
 
-from mlserver_onnx import OnnxModel
-from mlserver_onnx.constants import NVIDIA_LIB_MODULES
+from kserve_predictive_server_onnx import OnnxModel
+from kserve_predictive_server_onnx.constants import NVIDIA_LIB_MODULES
 
 TESTS_PATH = os.path.dirname(__file__)
 TESTDATA_PATH = os.path.join(TESTS_PATH, "testdata")
@@ -54,7 +72,7 @@ def get_available_ports(n: int = 1):
 
 
 class RESTClient:
-    """Minimal REST client for MLServer integration tests."""
+    """Minimal REST client for KServePredictiveServer integration tests."""
 
     def __init__(self, http_server: str):
         self._session = aiohttp.ClientSession(raise_for_status=True)
@@ -170,7 +188,7 @@ def _create_simple_onnx_model():
 
     model = helper.make_model(
         graph,
-        producer_name="mlserver-onnx-test",
+        producer_name="kserve-predictive-server-onnx-test",
         opset_imports=[helper.make_opsetid("", TEST_MODEL_OPSET_VERSION)],
         ir_version=TEST_MODEL_IR_VERSION,
     )
@@ -269,7 +287,7 @@ def multi_output_model_uri(tmp_path) -> str:
 
     model = helper.make_model(
         graph,
-        producer_name="mlserver-onnx-test",
+        producer_name="kserve-predictive-server-onnx-test",
         opset_imports=[helper.make_opsetid("", TEST_MODEL_OPSET_VERSION)],
         ir_version=TEST_MODEL_IR_VERSION,
     )
@@ -325,11 +343,11 @@ def server_settings(tmp_path) -> Settings:
 
 
 @pytest.fixture
-async def onnx_mlserver(
+async def onnx_kserve_predictive_server(
     server_settings: Settings, model_settings: ModelSettings, prometheus_registry
 ):
-    """Start MLServer with a single ONNX model."""
-    server = MLServer(server_settings)
+    """Start KServePredictiveServer with a single ONNX model."""
+    server = KServePredictiveServer(server_settings)
     server_task = asyncio.create_task(server.start())
 
     await server._model_registry.load(model_settings)
@@ -341,14 +359,14 @@ async def onnx_mlserver(
 
 
 @pytest.fixture
-async def multi_model_mlserver(
+async def multi_model_kserve_predictive_server(
     server_settings: Settings,
     model_settings: ModelSettings,
     multi_output_model_settings: ModelSettings,
     prometheus_registry,
 ):
-    """Start MLServer with multiple ONNX models."""
-    server = MLServer(server_settings)
+    """Start KServePredictiveServer with multiple ONNX models."""
+    server = KServePredictiveServer(server_settings)
     server_task = asyncio.create_task(server.start())
 
     await server._model_registry.load(model_settings)
@@ -361,8 +379,10 @@ async def multi_model_mlserver(
 
 
 @pytest.fixture
-async def rest_client(server_settings: Settings, onnx_mlserver: MLServer):
-    """REST client for the ONNX MLServer."""
+async def rest_client(
+    server_settings: Settings, onnx_kserve_predictive_server: KServePredictiveServer
+):
+    """REST client for the ONNX KServePredictiveServer."""
     http_server = f"{server_settings.host}:{server_settings.http_port}"
     client = RESTClient(http_server)
     await client.wait_until_live()
@@ -374,9 +394,10 @@ async def rest_client(server_settings: Settings, onnx_mlserver: MLServer):
 
 @pytest.fixture
 async def rest_client_multi_model(
-    server_settings: Settings, multi_model_mlserver: MLServer
+    server_settings: Settings,
+    multi_model_kserve_predictive_server: KServePredictiveServer,
 ):
-    """REST client for the multi-model MLServer."""
+    """REST client for the multi-model KServePredictiveServer."""
     http_server = f"{server_settings.host}:{server_settings.http_port}"
     client = RESTClient(http_server)
     await client.wait_until_live()
@@ -387,8 +408,10 @@ async def rest_client_multi_model(
 
 
 @pytest.fixture
-async def grpc_stub(server_settings: Settings, onnx_mlserver: MLServer):
-    """gRPC stub for the ONNX MLServer."""
+async def grpc_stub(
+    server_settings: Settings, onnx_kserve_predictive_server: KServePredictiveServer
+):
+    """gRPC stub for the ONNX KServePredictiveServer."""
     async with aio.insecure_channel(
         f"{server_settings.host}:{server_settings.grpc_port}"
     ) as channel:
@@ -428,7 +451,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 def pytest_collection_finish(session: pytest.Session) -> None:
-    if session.config.getoption("--require-cuda") and not any(
+    if session.config.getoption("--require-cuda", default=False) and not any(
         item.get_closest_marker("cuda") for item in session.items
     ):
         raise pytest.UsageError("--require-cuda requires at least one CUDA test")
@@ -439,7 +462,7 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, Any, None]:
     outcome = yield
     report = outcome.get_result()
     if (
-        item.config.getoption("--require-cuda")
+        item.config.getoption("--require-cuda", default=False)
         and item.get_closest_marker("cuda")
         and report.skipped
     ):
@@ -451,4 +474,4 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, Any, None]:
 
 @pytest.fixture
 def cuda_device_id(pytestconfig: pytest.Config) -> int:
-    return pytestconfig.getoption("--cuda-device-id")
+    return pytestconfig.getoption("--cuda-device-id", default=0)

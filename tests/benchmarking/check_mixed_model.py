@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 import hashlib
 import json
@@ -24,18 +38,18 @@ from grpc import StatusCode, aio
 from benchmarking.mixed_model.report import summary
 from benchmarking.mixed_model.run import Scenario, check_output, database, main, run
 from benchmarking.mixed_model.transport import GrpcCalls, failure
-from mlserver import Settings
-from mlserver.grpc import GRPCServer
-from mlserver.grpc import dataplane_pb2 as pb
-from mlserver.grpc.converters import ModelInferRequestConverter
-from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.logging import ModelLoggerFormatter
-from mlserver.parallel import InferencePoolRegistry
-from mlserver.registry import MultiModelRegistry
-from mlserver.rest.app import create_app
-from mlserver.settings import ModelParameters, ModelSettings
-from mlserver.types import ResponseOutput
+from kserve_predictive_server import Settings
+from kserve_predictive_server.grpc import GRPCServer
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.converters import ModelInferRequestConverter
+from kserve_predictive_server.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.logging import ModelLoggerFormatter
+from kserve_predictive_server.parallel import InferencePoolRegistry
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.rest.app import create_app
+from kserve_predictive_server.settings import ModelParameters, ModelSettings
+from kserve_predictive_server.types import ResponseOutput
 
 
 def scenario(name="A", version="1", **kwargs):
@@ -344,7 +358,7 @@ async def test_failed_run_preserves_recorded_attempts(tmp_path):
 
 async def _gate_worker(model, directory):
     # Use the normal worker and model. Only the test controls when predict returns.
-    logger = logging.getLogger("mlserver.parallel.execution")
+    logger = logging.getLogger("kserve_predictive_server.parallel.execution")
     handler = logging.FileHandler(directory / "worker.log")
     logger.addHandler(handler)
     structured = logging.FileHandler(directory / "structured.log")
@@ -488,7 +502,7 @@ async def test_grpc_large_onnx_response(
     tmp_path, settings, model_repository, prometheus_registry, unused_tcp_port
 ):
     onnx = pytest.importorskip("onnx")
-    runtime = pytest.importorskip("mlserver_onnx")
+    runtime = pytest.importorskip("kserve_predictive_server_onnx")
     # Expand a 16-byte input into more than 4 MiB of FP64 output.
     rows = 2**18 + 1
     helper = onnx.helper

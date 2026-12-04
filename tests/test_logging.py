@@ -1,25 +1,42 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import logging
 import pytest
 import json
 
 
-from mlserver import ModelSettings
-from mlserver.context import model_context
-from mlserver.logging import (
+from kserve_predictive_server import ModelSettings
+from kserve_predictive_server.context import model_context
+from kserve_predictive_server.logging import (
     ModelLoggerFormatter,
     configure_logger,
     get_log_level,
     logger,
     _STREAM_HANDLER_NAME,
 )
-from mlserver.settings import ModelParameters, Settings
+from kserve_predictive_server.settings import ModelParameters, Settings
 from tests.fixtures import SumModel
 from logging import INFO
 
 
 @pytest.fixture(autouse=True)
-def _restore_mlserver_level():
-    """Reset the mlserver logger level after each test."""
+def _restore_kserve_predictive_server_level():
+    """Reset the kserve_predictive_server logger level after each test."""
     original = logger.level
     yield
     logger.setLevel(original)
@@ -211,13 +228,16 @@ def test_configure_logger_debug_overrides_log_level(settings: Settings):
 
 
 def test_apply_logging_file_defaults_disable_existing_loggers_false(tmp_path):
-    from mlserver.logging import apply_logging_file
+    from kserve_predictive_server.logging import apply_logging_file
 
     sentinel_name = "__test_sentinel__"
     sentinel = logging.getLogger(sentinel_name)
     sentinel.disabled = False
 
-    config = {"version": 1, "loggers": {"mlserver": {"level": "WARNING"}}}
+    config = {
+        "version": 1,
+        "loggers": {"kserve_predictive_server": {"level": "WARNING"}},
+    }
     config_file = tmp_path / "log.json"
     config_file.write_text(json.dumps(config))
 
@@ -229,14 +249,16 @@ def test_apply_logging_file_defaults_disable_existing_loggers_false(tmp_path):
 
 
 def test_apply_logging_file_dict_defaults_disable_existing_loggers_false():
-    from mlserver.logging import apply_logging_file
+    from kserve_predictive_server.logging import apply_logging_file
 
     sentinel_name = "__test_sentinel_dict__"
     sentinel = logging.getLogger(sentinel_name)
     sentinel.disabled = False
 
     try:
-        apply_logging_file({"version": 1, "loggers": {"mlserver": {"level": "ERROR"}}})
+        apply_logging_file(
+            {"version": 1, "loggers": {"kserve_predictive_server": {"level": "ERROR"}}}
+        )
         assert not sentinel.disabled
     finally:
         logging.Logger.manager.loggerDict.pop(sentinel_name, None)
@@ -246,7 +268,7 @@ def test_logging_settings_overrides_debug(settings: Settings, tmp_path):
     log_config = {
         "version": 1,
         "disable_existing_loggers": False,
-        "loggers": {"mlserver": {"level": "WARNING"}},
+        "loggers": {"kserve_predictive_server": {"level": "WARNING"}},
     }
     config_file = tmp_path / "log_config.json"
     config_file.write_text(json.dumps(log_config))

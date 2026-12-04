@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Developer Onboarding Guide
 
-> Everything a new contributor needs to get MLServer running locally and
+> Everything a new contributor needs to get KServe Predictive Server running locally and
 > start making changes.
 
 ---
@@ -18,9 +34,9 @@
 ## Repository Structure
 
 ```
-MLServer/
-├── mlserver/                # Core server package
-│   ├── server.py            # Top-level MLServer orchestrator
+KServe Predictive Server/
+├── kserve_predictive_server/                # Core server package
+│   ├── server.py            # Top-level KServe Predictive Server orchestrator
 │   ├── model.py             # MLModel base class
 │   ├── registry.py          # Multi-model registry with versioning
 │   ├── settings.py          # Pydantic Settings (server + model)
@@ -34,7 +50,7 @@ MLServer/
 │   ├── types/               # V2 Inference Protocol type definitions
 │   ├── middleware.py         # Inference middleware chain
 │   ├── cloudevents.py        # CloudEvents middleware
-│   └── cli/                 # CLI entry points (mlserver start/build)
+│   └── cli/                 # CLI entry points (kserve-predictive-server start/build)
 ├── runtimes/                # Runtime plugins (one per framework)
 │   ├── sklearn/             # ← Shipped in production images
 │   ├── xgboost/             # ← Shipped in production images
@@ -51,8 +67,8 @@ MLServer/
 ### 1. Clone and set up the core package
 
 ```bash
-git clone https://github.com/opendatahub-io/MLServer.git
-cd MLServer
+git clone https://github.com/kserve/predictive-server.git
+cd KServe Predictive Server
 poetry install
 ```
 
@@ -70,10 +86,10 @@ cd ../..
 
 ```bash
 # Start with default settings (looks for models in current directory)
-poetry run mlserver start .
+poetry run kserve-predictive-server start .
 
 # Or with a specific settings file
-poetry run mlserver start /path/to/model/directory
+poetry run kserve-predictive-server start /path/to/model/directory
 ```
 
 ### 4. Run tests
@@ -91,7 +107,7 @@ poetry run pytest tests/
 
 ### The MLModel Contract
 
-Every runtime plugin subclasses `mlserver.MLModel` and overrides:
+Every runtime plugin subclasses `kserve_predictive_server.MLModel` and overrides:
 
 - `load()` — load model artifacts, return `True` when ready.
 - `predict(payload)` — run inference, return `InferenceResponse`.
@@ -117,14 +133,14 @@ Model lifecycle is managed through hooks on the `MultiModelRegistry`:
 
 ### Configuration
 
-MLServer uses Pydantic Settings with environment variable support:
+KServe Predictive Server uses Pydantic Settings with environment variable support:
 
-- `MLSERVER_*` — server-level settings.
-- `MLSERVER_MODEL_*` — model-level settings.
+- `KSERVE_PREDICTIVE_SERVER_*` — server-level settings.
+- `KSERVE_PREDICTIVE_SERVER_MODEL_*` — model-level settings.
 - `settings.json` — server settings file.
 - `model-settings.json` — per-model settings file.
 
-See `mlserver/settings.py` for all available settings and their defaults.
+See `kserve_predictive_server/settings.py` for all available settings and their defaults.
 
 ## Development Workflow
 

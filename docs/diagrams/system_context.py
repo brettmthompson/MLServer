@@ -1,5 +1,19 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """
-MLServer Software Architecture (C4-style System Context).
+KServe Predictive Server Software Architecture (C4-style System Context).
 
 Generates a static PNG that is content-identical to the animated GIF
 (architecture_animated.gif): same nodes, arrows, naming, and groupings.
@@ -33,7 +47,7 @@ graph_attr = {
 }
 
 with Diagram(
-    "MLServer — Software Architecture",
+    "KServe Predictive Server — Software Architecture",
     filename=os.path.join(os.path.dirname(os.path.abspath(__file__)), "system_context"),
     show=False,
     direction="LR",
@@ -50,7 +64,7 @@ with Diagram(
     kserve = Deployment("KServe\nController · CRD")
 
     with Cluster(
-        "MLServer Boundary",
+        "KServe Predictive Server Boundary",
         graph_attr={"bgcolor": "#E8F4FD", "pencolor": "#4A90D9"},
     ):
 

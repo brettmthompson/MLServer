@@ -1,6 +1,25 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Adaptive Batching
 
-MLServer includes support to batch requests together transparently on-the-fly.
+KServe Predictive Server includes support to batch requests together transparently on-the-fly.
 We refer to this as "adaptive batching", although it can also be known as
 "predictive batching".
 
@@ -34,12 +53,12 @@ framework used to train your model, or a combination of both.
 Therefore, to maximise the performance improvements brought in by adaptive
 batching it will be important to [configure it with the appropriate values for
 your model](#usage).
-Since these values are usually found through experimentation, **MLServer won't
+Since these values are usually found through experimentation, **KServe Predictive Server won't
 enable by default adaptive batching on newly loaded models**.
 
 ## Usage
 
-MLServer lets you configure adaptive batching independently for each model
+KServe Predictive Server lets you configure adaptive batching independently for each model
 through two main parameters:
 
 - **Maximum batch size**, that is how many requests you want to group together.
@@ -49,7 +68,7 @@ through two main parameters:
 ### `max_batch_size`
 
 The `max_batch_size` field of the `model-settings.json` file (or
-alternatively, the `MLSERVER_MODEL_MAX_BATCH_SIZE` global environment
+alternatively, the `KSERVE_PREDICTIVE_SERVER_MODEL_MAX_BATCH_SIZE` global environment
 variable) controls the maximum number of requests that should be grouped
 together on each batch.
 The expected values are:
@@ -60,8 +79,8 @@ The expected values are:
 ### `max_batch_time`
 
 The `max_batch_time` field of the `model-settings.json` file (or
-alternatively, the `MLSERVER_MODEL_MAX_BATCH_TIME` global environment
-variable) controls the time that MLServer should wait for new requests to come
+alternatively, the `KSERVE_PREDICTIVE_SERVER_MODEL_MAX_BATCH_TIME` global environment
+variable) controls the time that KServe Predictive Server should wait for new requests to come
 in until we reach our maximum batch size.
 
 The expected format is in seconds, but it will take fractional values.
@@ -74,7 +93,7 @@ The expected values are:
 
 ### Merge and split of custom paramters
 
-MLserver allows adding custom parameters to the `parameters` field of the requests.
+KServe Predictive Server allows adding custom parameters to the `parameters` field of the requests.
 These parameters are recived as a merged list of parameters inside the server, e.g.
 ```python
 # request 1

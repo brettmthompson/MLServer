@@ -1,14 +1,28 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import onnx
 from onnx import TensorProto, helper
 import pytest
 
-from mlserver.errors import ModelValidationError
-from mlserver.settings import ModelParameters, ModelSettings
-from mlserver.types import Datatype
-from mlserver_onnx.settings import OnnxSettings, get_onnx_settings
+from kserve_predictive_server.errors import ModelValidationError
+from kserve_predictive_server.settings import ModelParameters, ModelSettings
+from kserve_predictive_server.types import Datatype
+from kserve_predictive_server_onnx.settings import OnnxSettings, get_onnx_settings
 
 from .conftest import TEST_MODEL_IR_VERSION, TEST_MODEL_OPSET_VERSION
-from mlserver_onnx.utils import (
+from kserve_predictive_server_onnx.utils import (
     DEFAULT_EXECUTION_PROVIDERS,
     _extract_metadata,
     _get_providers,
@@ -22,7 +36,7 @@ def test_get_onnx_settings_valid_dict():
     """get_onnx_settings returns parsed settings."""
     settings = ModelSettings(
         name="onnx-model",
-        implementation="mlserver_onnx.OnnxModel",
+        implementation="kserve_predictive_server_onnx.OnnxModel",
         parameters=ModelParameters(extra={"providers": ["CPUExecutionProvider"]}),
     )
 
@@ -34,7 +48,7 @@ def test_get_onnx_settings_invalid_type():
     """Invalid providers type raises an error."""
     settings = ModelSettings(
         name="onnx-model",
-        implementation="mlserver_onnx.OnnxModel",
+        implementation="kserve_predictive_server_onnx.OnnxModel",
         parameters=ModelParameters(extra={"providers": "invalid"}),  # type: ignore
     )
 
@@ -44,10 +58,12 @@ def test_get_onnx_settings_invalid_type():
 
 def test_get_onnx_settings_model_settings_precedence(monkeypatch):
     """Model settings (parameters.extra) take precedence over environment."""
-    monkeypatch.setenv("MLSERVER_MODEL_ONNX_PROVIDERS", '["CPUExecutionProvider"]')
+    monkeypatch.setenv(
+        "KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_PROVIDERS", '["CPUExecutionProvider"]'
+    )
     settings = ModelSettings(
         name="onnx-model",
-        implementation="mlserver_onnx.OnnxModel",
+        implementation="kserve_predictive_server_onnx.OnnxModel",
         parameters=ModelParameters(extra={"providers": ["other"]}),
     )
 
@@ -57,10 +73,12 @@ def test_get_onnx_settings_model_settings_precedence(monkeypatch):
 
 def test_get_onnx_settings_parameters_none(monkeypatch):
     """When parameters is None, only env is used (extra is empty)."""
-    monkeypatch.setenv("MLSERVER_MODEL_ONNX_PROVIDERS", '["CPUExecutionProvider"]')
+    monkeypatch.setenv(
+        "KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_PROVIDERS", '["CPUExecutionProvider"]'
+    )
     settings = ModelSettings(
         name="onnx-model",
-        implementation="mlserver_onnx.OnnxModel",
+        implementation="kserve_predictive_server_onnx.OnnxModel",
         parameters=None,
     )
 
@@ -70,10 +88,12 @@ def test_get_onnx_settings_parameters_none(monkeypatch):
 
 def test_get_onnx_settings_extra_none_uses_env(monkeypatch):
     """When parameters.extra is None, env is merged (empty extra)."""
-    monkeypatch.setenv("MLSERVER_MODEL_ONNX_PROVIDERS", '["CPUExecutionProvider"]')
+    monkeypatch.setenv(
+        "KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_PROVIDERS", '["CPUExecutionProvider"]'
+    )
     settings = ModelSettings(
         name="onnx-model",
-        implementation="mlserver_onnx.OnnxModel",
+        implementation="kserve_predictive_server_onnx.OnnxModel",
         parameters=ModelParameters(extra=None),
     )
 

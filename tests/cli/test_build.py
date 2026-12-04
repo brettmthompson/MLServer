@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import json
 import logging
 
@@ -10,17 +27,16 @@ from docker.models.containers import Container
 from pytest_cases import fixture, parametrize_with_cases
 from pathlib import Path
 
-from mlserver.utils import get_normalized_version
-from mlserver.repository import DEFAULT_MODEL_SETTINGS_FILENAME
-from mlserver.repository.load import load_model_settings
-from mlserver.types import InferenceRequest, Parameters
-from mlserver.settings import (
+from kserve_predictive_server.utils import get_normalized_version
+from kserve_predictive_server.repository import DEFAULT_MODEL_SETTINGS_FILENAME
+from kserve_predictive_server.repository.load import load_model_settings
+from kserve_predictive_server.types import InferenceRequest, Parameters
+from kserve_predictive_server.settings import (
     Settings,
     TRUSTED_RUNTIMES_ARTIFACT_PATH,
-    ALLOWED_MODEL_IMPLEMENTATIONS,
 )
-from mlserver.cli.constants import DefaultBaseImage
-from mlserver.cli.build import generate_dockerfile, build_image
+from kserve_predictive_server.cli.constants import DefaultBaseImage
+from kserve_predictive_server.cli.build import generate_dockerfile, build_image
 
 from ..utils import RESTClient
 
@@ -102,9 +118,9 @@ def custom_runtime_server(
         },
         detach=True,
         user=random_user_id,
-        working_dir="/opt/mlserver",
+        working_dir="/opt/kserve_predictive_server",
         environment={
-            "MLSERVER_MODELS_DIR": ".",
+            "KSERVE_PREDICTIVE_SERVER_MODELS_DIR": ".",
         },
     )
 
@@ -152,8 +168,7 @@ def test_generate_dockerfile(base_image: str | None):
 
     # Verify the trusted runtime section is present
     assert TRUSTED_RUNTIMES_ARTIFACT_PATH in dockerfile
-    expected_allowlist = sorted(ALLOWED_MODEL_IMPLEMENTATIONS)
-    expected_json = json.dumps(expected_allowlist)
+    expected_json = json.dumps([])
     assert expected_json in dockerfile
 
 
@@ -178,11 +193,12 @@ def test_generate_dockerfile_with_custom_runtime_allowlist_and_runtime_paths():
 
 def test_generate_dockerfile_canonicalizes_legacy_builtin_allow_runtime():
     dockerfile = generate_dockerfile(
-        custom_runtimes=["mlserver_sklearn.sklearn.SKLearnModel"]
+        custom_runtimes=["kserve_predictive_server_sklearn.sklearn.SKLearnModel"],
+        runtime_paths=["kserve_predictive_server_sklearn.py"],
     )
 
-    assert '"mlserver_sklearn.SKLearnModel"' in dockerfile
-    assert '"mlserver_sklearn.sklearn.SKLearnModel"' not in dockerfile
+    assert '"kserve_predictive_server_sklearn.SKLearnModel"' in dockerfile
+    assert '"kserve_predictive_server_sklearn.sklearn.SKLearnModel"' not in dockerfile
 
 
 def test_generate_dockerfile_rejects_invalid_runtime_path():
@@ -266,7 +282,7 @@ def test_generate_dockerfile_dev_mode():
     assert expected_base in dockerfile
 
     # Should have standard CMD
-    assert "mlserver start" in dockerfile
+    assert "kserve-predictive-server start" in dockerfile
 
 
 def test_generate_dockerfile_includes_copy_for_existing_files(tmp_path: Path):

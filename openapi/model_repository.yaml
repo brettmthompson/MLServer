@@ -1,11 +1,27 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 openapi: 3.0.0
 info:
   title: Model Repository
   version: "2.0"
   contact:
-    name: Seldon Technologies Ltd.
-    url: "https://www.seldon.io/"
-    email: hello@seldon.io
+    name: KServe Predictive Server
+    url: "https://github.com/kserve/predictive-server"
   description: "The Model Repository API allows the user to manage the models running in the inference server. That is, querying the currently available models, load them and unload them."
 servers: []
 paths:
@@ -20,7 +36,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RepositoryIndexResponse"
-      description: "The index API returns information about every model available in a model repository, even if it is not currently loaded into MLServer. The index API provides a way to determine which models can potentially be loaded by the Load API. A model-repository index request is made with an HTTP POST to the index endpoint. In the corresponding response the HTTP body contains the JSON response."
+      description: "The index API returns information about every model available in a model repository, even if it is not currently loaded into KServe Predictive Server. The index API provides a way to determine which models can potentially be loaded by the Load API. A model-repository index request is made with an HTTP POST to the index endpoint. In the corresponding response the HTTP body contains the JSON response."
       requestBody:
         content:
           application/json:
@@ -49,7 +65,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RepositoryLoadErrorResponse"
-      description: "The load API requests that a model be loaded into MLServer, or reloaded if the model is already loaded. A load request is made with an HTTP POST to a load endpoint. A successful load request is indicated by a 200 HTTP status."
+      description: "The load API requests that a model be loaded into KServe Predictive Server, or reloaded if the model is already loaded. A load request is made with an HTTP POST to a load endpoint. A successful load request is indicated by a 200 HTTP status."
       tags:
         - extension
         - model
@@ -73,7 +89,7 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RepositoryUnloadErrorResponse"
-      description: The unload API requests that a model be unloaded from MLServer. An unload request is made with an HTTP POST to an unload endpoint. A successful unload request is indicated by a 200 HTTP status.
+      description: The unload API requests that a model be unloaded from KServe Predictive Server. An unload request is made with an HTTP POST to an unload endpoint. A successful unload request is indicated by a 200 HTTP status.
       tags:
         - extension
         - model
@@ -89,7 +105,7 @@ components:
         include_registry_models:
           type: boolean
           default: false
-          description: MLServer extension; include registry models when true.
+          description: Extension to include registry models when true.
     RepositoryIndexResponse:
       title: RepositoryIndexResponse
       type: array

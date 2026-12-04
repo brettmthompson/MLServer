@@ -1,5 +1,19 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """
-Build the animated MLServer Software Architecture diagram as a self-contained HTML file.
+Build the animated KServe Predictive Server Software Architecture diagram as a self-contained HTML file.
 
 Shows the internal component perspective: DataPlane, Middleware,
 Model Registry, Workers, Queues, and runtime plugins. Complements the deployment
@@ -92,7 +106,7 @@ html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>MLServer — Software Architecture</title>
+<title>KServe Predictive Server — Software Architecture</title>
 <style>
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
   body {{ background: #f5f6f8; display: flex; justify-content: center;
@@ -172,7 +186,7 @@ html = f"""<!DOCTYPE html>
 
   <!-- ═══ TITLE ═══ -->
   <text x="575" y="32" fill="#222" font-size="20" font-weight="700"
-    text-anchor="middle">MLServer — Software Architecture</text>
+    text-anchor="middle">KServe Predictive Server — Software Architecture</text>
   <text x="575" y="50" fill="#666" font-size="11"
     text-anchor="middle">V2 Inference Protocol  ·  REST + gRPC</text>
 
@@ -307,7 +321,7 @@ html = f"""<!DOCTYPE html>
 
   <!-- ═══ FOOTER ═══ -->
   <text x="575" y="750" fill="#888" font-size="10" text-anchor="middle">
-    opendatahub-io/MLServer  ·  V2 Inference Protocol  ·  Apache-2.0
+    kserve/predictive-server  ·  V2 Inference Protocol  ·  Apache-2.0
   </text>
   <text x="575" y="765" fill="#999" font-size="9" text-anchor="middle">
     Shipped runtimes: sklearn · xgboost · lightgbm · onnx

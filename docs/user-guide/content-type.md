@@ -1,3 +1,22 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Content Types (and Codecs)
 
 Machine learning models generally expect their inputs to be passed down as a
@@ -11,8 +30,8 @@ cover any of the specific use cases.
 This protocol can be thought of a wider _"lower level"_ spec, which only
 defines what fields a payload should have.
 
-To account for this gap, MLServer introduces support for **content types**,
-which offer a way to let MLServer know how it should _"decode"_ V2-compatible
+To account for this gap, KServe Predictive Server introduces support for **content types**,
+which offer a way to let KServe Predictive Server know how it should _"decode"_ V2-compatible
 payloads.
 When shaped in the right way, these payloads should _"encode"_ all the
 information required to extract the higher level Python type that will be
@@ -21,7 +40,7 @@ required for a model.
 To illustrate the above, we can think of a Scikit-Learn pipeline, which takes
 in a Pandas DataFrame and returns a NumPy Array.
 Without the use of **content types**, the V2 payload itself would probably lack
-information about how this payload should be treated by MLServer
+information about how this payload should be treated by KServe Predictive Server
 Likewise, the Scikit-Learn pipeline wouldn't know how to treat a raw V2
 payload.
 In this scenario, the use of content types allows us to specify information on
@@ -38,7 +57,7 @@ To learn more about each runtime's defaults, please check the [relevant
 inference runtime's docs](../runtimes/index).
 ```
 
-To let MLServer know that a particular payload must be decoded / encoded as a
+To let KServe Predictive Server know that a particular payload must be decoded / encoded as a
 different Python data type (e.g. NumPy Array, Pandas DataFrame, etc.), you can
 specifity it through the `content_type` field of the `parameters` section of
 your request.
@@ -101,7 +120,7 @@ only apply to a **particular input** of the payload.
 
 Under the hood, the conversion between content types is implemented using
 _codecs_.
-In the MLServer architecture, codecs are an abstraction which know how to
+In the KServe Predictive Server architecture, codecs are an abstraction which know how to
 _encode_ and _decode_ high-level Python types to and from the V2 Inference
 Protocol.
 
@@ -125,15 +144,15 @@ represents a high-level Python datatype (e.g. a Pandas Dataframe, a Numpy
 Array, etc.):
 
 - **Request Codecs**
-  - {func}`encode_request() <mlserver.codecs.RequestCodec.encode_request>`
-  - {func}`decode_request() <mlserver.codecs.RequestCodec.decode_request>`
-  - {func}`encode_response() <mlserver.codecs.RequestCodec.encode_response>`
-  - {func}`decode_response() <mlserver.codecs.RequestCodec.decode_response>`
+  - {func}`encode_request() <kserve_predictive_server.codecs.RequestCodec.encode_request>`
+  - {func}`decode_request() <kserve_predictive_server.codecs.RequestCodec.decode_request>`
+  - {func}`encode_response() <kserve_predictive_server.codecs.RequestCodec.encode_response>`
+  - {func}`decode_response() <kserve_predictive_server.codecs.RequestCodec.decode_response>`
 - **Input Codecs**
-  - {func}`encode_input() <mlserver.codecs.InputCodec.encode_input>`
-  - {func}`decode_input() <mlserver.codecs.InputCodec.decode_input>`
-  - {func}`encode_output() <mlserver.codecs.InputCodec.encode_output>`
-  - {func}`decode_output() <mlserver.codecs.InputCodec.decode_output>`
+  - {func}`encode_input() <kserve_predictive_server.codecs.InputCodec.encode_input>`
+  - {func}`decode_input() <kserve_predictive_server.codecs.InputCodec.decode_input>`
+  - {func}`encode_output() <kserve_predictive_server.codecs.InputCodec.encode_output>`
+  - {func}`decode_output() <kserve_predictive_server.codecs.InputCodec.decode_output>`
 
 If you used the removed `encode()` or `decode()` codec aliases, use
 `encode_output()` and `decode_input()` on input codecs, or
@@ -150,7 +169,7 @@ into a V2-compatible request simply as:
 ```python
 import pandas as pd
 
-from mlserver.codecs import PandasCodec
+from kserve_predictive_server.codecs import PandasCodec
 
 dataframe = pd.DataFrame({'First Name': ["Joanne", "Michael"], 'Age': [34, 22]})
 
@@ -164,12 +183,12 @@ example](../examples/content-type/README.md).
 
 #### Converting to / from JSON
 
-When using MLServer's request codecs, the output of encoding payloads will
-always be one of the classes within the `mlserver.types` package (i.e.
-{class}`InferenceRequest <mlserver.types.InferenceRequest>` or
-{class}`InferenceResponse <mlserver.types.InferenceResponse>`).
+When using KServe Predictive Server's request codecs, the output of encoding payloads will
+always be one of the classes within the `kserve_predictive_server.types` package (i.e.
+{class}`InferenceRequest <kserve_predictive_server.types.InferenceRequest>` or
+{class}`InferenceResponse <kserve_predictive_server.types.InferenceResponse>`).
 Therefore, if you want to use them with `requests` (or other package outside of
-MLServer) you will need to **convert them to a Python dict or a JSON string**.
+KServe Predictive Server) you will need to **convert them to a Python dict or a JSON string**.
 
 Luckily, these classes leverage [Pydantic](https://docs.pydantic.dev/latest/)
 under the hood.
@@ -189,7 +208,7 @@ emphasize-lines: 10-11, 15-18
 import pandas as pd
 import requests
 
-from mlserver.codecs import PandasCodec
+from kserve_predictive_server.codecs import PandasCodec
 
 dataframe = pd.DataFrame({'First Name': ["Joanne", "Michael"], 'Age': [34, 22]})
 
@@ -213,7 +232,7 @@ describe an invalid or missing value (e.g. a division by zero).
 In some scenarios, it may be desirable to let your models receive and / or
 output NaN values (e.g. these can be useful sometimes with GBTs, like XGBoost
 models).
-This is why MLServer supports encoding NaN values on your request / response
+This is why KServe Predictive Server supports encoding NaN values on your request / response
 payloads under some conditions.
 
 In order to send / receive NaN values, you must ensure that:
@@ -302,23 +321,23 @@ Therefore, we can leverage this to override the model's metadata when needed.
 
 ## Available Content Types
 
-Out of the box, MLServer supports the following list of content types.
+Out of the box, KServe Predictive Server supports the following list of content types.
 However, this can be extended through the use of 3rd-party or custom runtimes.
 
 | Python Type                           | Content Type | Request Level | Request Codec                               | Input Level | Input Codec                     |
 | ------------------------------------- | ------------ | ------------- | ------------------------------------------- | ----------- | ------------------------------- |
-| [NumPy Array](#numpy-array)           | `np`         | ✅            | `mlserver.codecs.NumpyRequestCodec`         | ✅          | `mlserver.codecs.NumpyCodec`    |
-| [Pandas DataFrame](#pandas-dataframe) | `pd`         | ✅            | `mlserver.codecs.PandasCodec`               | ❌          |                                 |
-| [UTF-8 String](#utf-8-string)         | `str`        | ✅            | `mlserver.codecs.string.StringRequestCodec` | ✅          | `mlserver.codecs.StringCodec`   |
-| [Base64](#base64)                     | `base64`     | ❌            |                                             | ✅          | `mlserver.codecs.Base64Codec`   |
-| [Datetime](#datetime)                 | `datetime`   | ❌            |                                             | ✅          | `mlserver.codecs.DatetimeCodec` |
+| [NumPy Array](#numpy-array)           | `np`         | ✅            | `kserve_predictive_server.codecs.NumpyRequestCodec`         | ✅          | `kserve_predictive_server.codecs.NumpyCodec`    |
+| [Pandas DataFrame](#pandas-dataframe) | `pd`         | ✅            | `kserve_predictive_server.codecs.PandasCodec`               | ❌          |                                 |
+| [UTF-8 String](#utf-8-string)         | `str`        | ✅            | `kserve_predictive_server.codecs.string.StringRequestCodec` | ✅          | `kserve_predictive_server.codecs.StringCodec`   |
+| [Base64](#base64)                     | `base64`     | ❌            |                                             | ✅          | `kserve_predictive_server.codecs.Base64Codec`   |
+| [Datetime](#datetime)                 | `datetime`   | ❌            |                                             | ✅          | `kserve_predictive_server.codecs.DatetimeCodec` |
 
 ```{note}
-MLServer allows you extend the supported content types by **adding custom
+KServe Predictive Server allows you extend the supported content types by **adding custom
 ones**.
 To learn more about how to write your own custom content types, you can check
 this [full end-to-end example](../examples/content-type/README.md).
-You can also learn more about building custom extensions for MLServer on the
+You can also learn more about building custom extensions for KServe Predictive Server on the
 [Custom Inference Runtime section](../runtimes/custom) of the docs.
 ```
 
@@ -342,7 +361,7 @@ into account the following:
   field is used to restore the tensor dimensions.
 
 ```{note}
-By default, MLServer will always assume that an array with a single-dimensional
+By default, KServe Predictive Server will always assume that an array with a single-dimensional
 shape, e.g. `[N]`, is equivalent to `[N, 1]`.
 That is, each entry will be treated like a single one-dimensional data point
 (i.e. instead of a `[1, D]` array, where the full array is a single
@@ -388,7 +407,7 @@ emphasize-lines: 8-10
 ---
 emphasize-lines: 1,4
 ---
-from mlserver.codecs import NumpyRequestCodec
+from kserve_predictive_server.codecs import NumpyRequestCodec
 
 # Encode an entire V2 request
 inference_request = NumpyRequestCodec.encode_request(foo)
@@ -400,8 +419,8 @@ inference_request = NumpyRequestCodec.encode_request(foo)
 ---
 emphasize-lines: 2,8
 ---
-from mlserver.types import InferenceRequest
-from mlserver.codecs import NumpyCodec
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.codecs import NumpyCodec
 
 # We can use the `NumpyCodec` to encode a single input head with name `foo`
 # within a larger request
@@ -491,7 +510,7 @@ emphasize-lines: 3,11
 ---
 import pandas as pd
 
-from mlserver.codecs import PandasCodec
+from kserve_predictive_server.codecs import PandasCodec
 
 foo = pd.DataFrame({
   "A": ["a1", "a2", "a3", "a4"],
@@ -549,7 +568,7 @@ emphasize-lines: 3,7-8
 ---
 emphasize-lines: 1,4
 ---
-from mlserver.codecs.string import StringRequestCodec
+from kserve_predictive_server.codecs.string import StringRequestCodec
 
 # Encode an entire V2 request
 inference_request = StringRequestCodec.encode_request(foo, use_bytes=False)
@@ -561,8 +580,8 @@ inference_request = StringRequestCodec.encode_request(foo, use_bytes=False)
 ---
 emphasize-lines: 2,8
 ---
-from mlserver.types import InferenceRequest
-from mlserver.codecs import StringCodec
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.codecs import StringCodec
 
 # We can use the `StringCodec` to encode a single input head with name `foo`
 # within a larger request
@@ -626,8 +645,8 @@ emphasize-lines: 8-10
 ---
 emphasize-lines: 2,8
 ---
-from mlserver.types import InferenceRequest
-from mlserver.codecs import Base64Codec
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.codecs import Base64Codec
 
 # We can use the `Base64Codec` to encode a single input head with name `foo`
 # within a larger request
@@ -691,8 +710,8 @@ emphasize-lines: 8-10
 ---
 emphasize-lines: 2,8
 ---
-from mlserver.types import InferenceRequest
-from mlserver.codecs import DatetimeCodec
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.codecs import DatetimeCodec
 
 # We can use the `DatetimeCodec` to encode a single input head with name `foo`
 # within a larger request

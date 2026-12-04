@@ -1,44 +1,60 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Frequently Asked Questions
 
-Common questions about MLServer development, configuration, and troubleshooting.
+Common questions about KServe Predictive Server development, configuration, and troubleshooting.
 
 ---
 
 ## General
 
-### What inference protocol does MLServer implement?
+### What inference protocol does KServe Predictive Server implement?
 
-MLServer implements the [V2 Inference Protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol) (also known as the Open Inference Protocol), originally developed by NVIDIA and KServe.
+KServe Predictive Server implements the [V2 Inference Protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol) (also known as the Open Inference Protocol), originally developed by NVIDIA and KServe.
 It is exposed over both REST (HTTP/1.1 + JSON) and gRPC (HTTP/2 + Protobuf) transports.
 
-### What is the relationship between MLServer and KServe?
+### What is the relationship between KServe Predictive Server and KServe?
 
-MLServer is a **serving runtime** that can run standalone or as a KServe `ServingRuntime`.
-KServe provides the Kubernetes orchestration layer (autoscaling, canary rollouts, InferenceService CRD), while MLServer handles the actual model loading and inference execution.
+KServe Predictive Server is a **serving runtime** that can run standalone or as a KServe `ServingRuntime`.
+KServe provides the Kubernetes orchestration layer (autoscaling, canary rollouts, InferenceService CRD), while KServe Predictive Server handles the actual model loading and inference execution.
 
 ### Which ML frameworks are supported?
 
-MLServer has runtime plugins for several ML frameworks. Four runtimes are
-**shipped in the ODH midstream production images**:
+KServe Predictive Server has runtime plugins for several ML frameworks. Four runtimes are
+**shipped in the default production images**:
 
 | Runtime | Framework | Import Path |
 |---------|-----------|-------------|
-| sklearn | scikit-learn | `mlserver_sklearn.SKLearnModel` |
-| xgboost | XGBoost | `mlserver_xgboost.XGBoostModel` |
-| lightgbm | LightGBM | `mlserver_lightgbm.LightGBMModel` |
-| onnx | ONNX Runtime | `mlserver_onnx.OnnxModel` |
+| sklearn | scikit-learn | `kserve_predictive_server_sklearn.SKLearnModel` |
+| xgboost | XGBoost | `kserve_predictive_server_xgboost.XGBoostModel` |
+| lightgbm | LightGBM | `kserve_predictive_server_lightgbm.LightGBMModel` |
+| onnx | ONNX Runtime | `kserve_predictive_server_onnx.OnnxModel` |
 
-You can also write custom runtimes by subclassing `mlserver.MLModel`.
+You can also write custom runtimes by subclassing `kserve_predictive_server.MLModel`.
 
 ---
 
 ## Configuration
 
-### How do I configure MLServer?
+### How do I configure KServe Predictive Server?
 
-MLServer reads configuration from three sources (in priority order):
+KServe Predictive Server reads configuration from three sources (in priority order):
 
-1. **Environment variables** — `MLSERVER_` prefix for server settings, `MLSERVER_MODEL_` for model settings
+1. **Environment variables** — `KSERVE_PREDICTIVE_SERVER_` prefix for server settings, `KSERVE_PREDICTIVE_SERVER_MODEL_` for model settings
 2. **`settings.json`** — Server-wide configuration file in the model repository root
 3. **`model-settings.json`** — Per-model configuration file in each model directory
 
@@ -56,14 +72,14 @@ models/
 │   └── model.bst
 ```
 
-MLServer discovers and loads all models at startup when `load_models_at_startup: true` (default).
+KServe Predictive Server discovers and loads all models at startup when `load_models_at_startup: true` (default).
 
-Models loaded at startup need no extra readiness configuration: the server is ready once they have all loaded. By default the server is not ready while a new model or model version is loading, including models loaded later through the model repository API. If you load models dynamically, consider setting `strict_readiness: false` (`MLSERVER_STRICT_READINESS=false`) and checking models individually via `/v2/models/{name}/ready`. See [Readiness Behavior](deployment.md#readiness-behavior).
+Models loaded at startup need no extra readiness configuration: the server is ready once they have all loaded. By default the server is not ready while a new model or model version is loading, including models loaded later through the model repository API. If you load models dynamically, consider setting `strict_readiness: false` (`KSERVE_PREDICTIVE_SERVER_STRICT_READINESS=false`) and checking models individually via `/v2/models/{name}/ready`. See [Readiness Behavior](deployment.md#readiness-behavior).
 
 ### How do I serve multiple versions of the same model?
 
 Set the `parameters.version` field in each model's `model-settings.json`.
-When a version is not specified in inference requests, MLServer routes to the default (latest) version (determined by lexicographic or numeric comparison). This includes a new default version that is still loading, so requests without a version fail with `ModelNotReady` until it is ready. To keep using an older version in the meantime, request it explicitly.
+When a version is not specified in inference requests, KServe Predictive Server routes to the default (latest) version (determined by lexicographic or numeric comparison). This includes a new default version that is still loading, so requests without a version fail with `ModelNotReady` until it is ready. To keep using an older version in the meantime, request it explicitly.
 
 ### Can I load and unload models at runtime?
 
@@ -85,7 +101,7 @@ Reloading an already-loaded version prepares a replacement while the current ins
 
 ### How does parallel inference work?
 
-When `parallel_workers > 1`, MLServer spawns separate Python processes for inference.
+When `parallel_workers > 1`, KServe Predictive Server spawns separate Python processes for inference.
 Each worker loads its own copy of the model, bypassing the GIL for CPU-bound workloads.
 The main process dispatches requests to workers via multiprocessing queues.
 
@@ -134,7 +150,7 @@ This sets the limit to 100 MB (value is in bytes).
 
 ### How do I debug inference errors?
 
-1. Enable debug mode: `MLSERVER_DEBUG=true`
+1. Enable debug mode: `KSERVE_PREDICTIVE_SERVER_DEBUG=true`
 2. Check the inference error response body — it contains the exception message
 3. Review logs for the full stack trace
 4. Use the model-scoped Swagger UI at `/v2/models/{model_name}/docs` to test requests interactively
@@ -154,7 +170,7 @@ For large models, consider:
 Implement a custom codec by subclassing `InputCodec` or `RequestCodec`:
 
 ```python
-from mlserver.codecs import InputCodec, register_input_codec
+from kserve_predictive_server.codecs import InputCodec, register_input_codec
 
 @register_input_codec
 class MyCodec(InputCodec):
@@ -186,23 +202,23 @@ Then set `content_type: "my-type"` in your request parameters.
 See [CONTRIBUTING.md](../../CONTRIBUTING.md#adding-a-new-runtime) for the full guide.
 In summary:
 
-1. Create `runtimes/<name>/mlserver_<name>/` with a `runtime.py` subclassing `MLModel`
+1. Create `runtimes/<name>/kserve_predictive_server_<name>/` with a `runtime.py` subclassing `MLModel`
 2. Implement `load()` and `predict()` at minimum
-3. Add `pyproject.toml` with the `mlserver` dependency
+3. Add `pyproject.toml` with the `kserve_predictive_server` dependency
 4. Add an `__init__.py` that exports your runtime class
-5. Register the import path in `mlserver/settings.py`
+5. Register the import path in `kserve_predictive_server/settings.py`
 
 ### How do I run tests?
 
 ```bash
 # Core unit tests
-poetry run pytest mlserver/tests/
+poetry run pytest kserve_predictive_server/tests/
 
 # Runtime-specific tests
 poetry run pytest runtimes/sklearn/tests/
 
 # All tests with coverage
-poetry run pytest --cov=mlserver
+poetry run pytest --cov=kserve_predictive_server
 ```
 
 ### How do I regenerate the gRPC stubs?
@@ -212,8 +228,8 @@ The protobuf stubs are generated from `proto/dataplane.proto`:
 ```bash
 python -m grpc_tools.protoc \
   -I proto \
-  --python_out=mlserver/grpc \
-  --grpc_python_out=mlserver/grpc \
+  --python_out=kserve_predictive_server/grpc \
+  --grpc_python_out=kserve_predictive_server/grpc \
   proto/dataplane.proto
 ```
 

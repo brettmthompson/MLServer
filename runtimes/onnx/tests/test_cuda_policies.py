@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Real-device validation of graph replay and CUDA blocking synchronization."""
 
 import numpy as np
@@ -5,13 +19,13 @@ import onnx
 from onnx import TensorProto, helper, numpy_helper
 import pytest
 
-from mlserver.errors import ModelLoadError
-from mlserver.registry import MultiModelRegistry
-from mlserver.settings import ModelParameters, ModelSettings
-from mlserver.types import InferenceRequest, RequestInput, RequestOutput
-from mlserver_onnx import OnnxModel
-from mlserver_onnx.cuda import CudaGraphSession
-from mlserver_onnx.cuda_sync import read_device_flags
+from kserve_predictive_server.errors import ModelLoadError
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.settings import ModelParameters, ModelSettings
+from kserve_predictive_server.types import InferenceRequest, RequestInput, RequestOutput
+from kserve_predictive_server_onnx import OnnxModel
+from kserve_predictive_server_onnx.cuda import CudaGraphSession
+from kserve_predictive_server_onnx.cuda_sync import read_device_flags
 
 from .test_cuda import requires_cuda
 
@@ -64,7 +78,7 @@ async def test_provider_graph_rejects_dynamic_input_before_publication(
     "graph_settings, graph_options, replay",
     [
         pytest.param({"cuda_graph": False}, {}, False, id="off"),
-        pytest.param({"cuda_graph": True}, {}, True, id="mlserver"),
+        pytest.param({"cuda_graph": True}, {}, True, id="kserve_predictive_server"),
         pytest.param({}, {"enable_cuda_graph": "1"}, True, id="provider"),
     ],
 )

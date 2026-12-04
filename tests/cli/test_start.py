@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 import os
 import pytest
@@ -9,8 +26,8 @@ from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 from subprocess import Popen, TimeoutExpired
 
-from mlserver.settings import ModelSettings, Settings
-from mlserver.types import InferenceRequest
+from kserve_predictive_server.settings import ModelSettings, Settings
+from kserve_predictive_server.types import InferenceRequest
 
 from ..utils import (
     RESTClient,
@@ -20,7 +37,7 @@ from ..utils import (
 from .test_start_cases import case_custom_module, case_sum_model
 
 
-def _spawn_mlserver(folder: str) -> Popen:
+def _spawn_kserve_predictive_server(folder: str) -> Popen:
     # Use the same interpreter as the running test env so imports resolve
     # consistently across tox and local runs.
     # This fixture depends on repository-root `conftest.py` bootstrap setup,
@@ -35,14 +52,14 @@ def _spawn_mlserver(folder: str) -> Popen:
     if TEST_TRUSTED_RUNTIMES_ARTIFACT_ENV not in subprocess_env:
         raise RuntimeError("Missing trusted-runtimes test artifact env.")
     return Popen(
-        [sys.executable, "-m", "mlserver.cli.main", "start", folder],
+        [sys.executable, "-m", "kserve_predictive_server.cli.main", "start", folder],
         cwd=repo_root,
         start_new_session=True,
         env=subprocess_env,
     )
 
 
-def _stop_mlserver(process: Popen) -> None:
+def _stop_kserve_predictive_server(process: Popen) -> None:
     try:
         os.killpg(os.getpgid(process.pid), signal.SIGTERM)
     except ProcessLookupError:
@@ -73,29 +90,29 @@ def settings(settings: Settings, free_ports: tuple[int, int, int]) -> Settings:
 
 
 @pytest.fixture
-def mlserver_start_sum_model(
+def kserve_predictive_server_start_sum_model(
     tmp_path: str, settings: Settings, sum_model_settings: ModelSettings
 ) -> Generator[Popen, None, None]:
     # Baseline scenario: importable runtime (`tests.fixtures.SumModel`).
     sum_model_folder = case_sum_model(tmp_path, settings, sum_model_settings)
-    p = _spawn_mlserver(sum_model_folder)
+    p = _spawn_kserve_predictive_server(sum_model_folder)
 
     yield p
 
-    _stop_mlserver(p)
+    _stop_kserve_predictive_server(p)
 
 
 @pytest.fixture
-def mlserver_start_custom_module(
+def kserve_predictive_server_start_custom_module(
     tmp_path: str, settings: Settings, sum_model_settings: ModelSettings
 ) -> Generator[Popen, None, None]:
     # Security scenario: model-folder module (`custom.SumModel`) should not load.
     custom_module_folder = case_custom_module(tmp_path, settings, sum_model_settings)
-    p = _spawn_mlserver(custom_module_folder)
+    p = _spawn_kserve_predictive_server(custom_module_folder)
 
     yield p
 
-    _stop_mlserver(p)
+    _stop_kserve_predictive_server(p)
 
 
 @pytest.fixture
@@ -108,7 +125,7 @@ async def rest_client(settings: Settings) -> AsyncGenerator[RESTClient, None]:
     await client.close()
 
 
-@pytest.mark.usefixtures("mlserver_start_sum_model")
+@pytest.mark.usefixtures("kserve_predictive_server_start_sum_model")
 async def test_live(rest_client: RESTClient):
     await rest_client.wait_until_live()
     is_live = await rest_client.live()
@@ -119,7 +136,7 @@ async def test_live(rest_client: RESTClient):
         await rest_client.ready()
 
 
-@pytest.mark.usefixtures("mlserver_start_sum_model")
+@pytest.mark.usefixtures("kserve_predictive_server_start_sum_model")
 async def test_infer(
     rest_client: RESTClient,
     sum_model_settings: ModelSettings,
@@ -132,7 +149,7 @@ async def test_infer(
 
 
 async def test_custom_module_fails_closed(
-    mlserver_start_custom_module: Popen,
+    kserve_predictive_server_start_custom_module: Popen,
     rest_client: RESTClient,
     sum_model_settings: ModelSettings,
 ):
@@ -148,7 +165,7 @@ async def test_custom_module_fails_closed(
 
 async def test_custom_module_loads_in_development_mode(
     development_mode,
-    mlserver_start_custom_module: Popen,
+    kserve_predictive_server_start_custom_module: Popen,
     rest_client: RESTClient,
     sum_model_settings: ModelSettings,
 ):
@@ -157,7 +174,7 @@ async def test_custom_module_loads_in_development_mode(
     await rest_client.wait_until_model_ready(sum_model_settings.name)
 
 
-@pytest.mark.usefixtures("mlserver_start_sum_model")
+@pytest.mark.usefixtures("kserve_predictive_server_start_sum_model")
 async def test_spawned_workers_load_allowlisted_runtime_via_bootstrap(
     settings: Settings,
     rest_client: RESTClient,
@@ -175,12 +192,13 @@ async def test_spawned_workers_load_allowlisted_runtime_via_bootstrap(
     await rest_client.wait_until_model_ready(sum_model_settings.name)
 
 
-async def test_concurrent_mlserver_start_spawns_workers(
+async def test_concurrent_kserve_predictive_server_start_spawns_workers(
     tmp_path: str,
     settings: Settings,
     sum_model_settings: ModelSettings,
 ):
-    # Start multiple MLServer instances concurrently to stress worker spawn
+    # Start multiple KServePredictiveServer instances concurrently to stress
+    # worker spawn.
     # and trusted-runtime bootstrap application under parallel startup.
     instances: list[tuple[Popen, RESTClient]] = []
     used_ports: set[int] = set()
@@ -202,7 +220,7 @@ async def test_concurrent_mlserver_start_spawns_workers(
             os.makedirs(folder, exist_ok=True)
             case_sum_model(folder, instance_settings, sum_model_settings)
 
-            process = _spawn_mlserver(folder)
+            process = _spawn_kserve_predictive_server(folder)
             client = RESTClient(f"127.0.0.1:{instance_settings.http_port}")
             instances.append((process, client))
 
@@ -216,7 +234,7 @@ async def test_concurrent_mlserver_start_spawns_workers(
     finally:
         await asyncio.gather(*[client.close() for _, client in instances])
         for process, _ in instances:
-            _stop_mlserver(process)
+            _stop_kserve_predictive_server(process)
 
 
 def test_server_startup_aborts_with_corrupted_allowlist(
@@ -237,8 +255,8 @@ def test_server_startup_aborts_with_corrupted_allowlist(
     # Create model folder
     folder = case_sum_model(tmp_path, settings, sum_model_settings)
 
-    # Spawn MLServer (should fail to start)
-    process = _spawn_mlserver(folder)
+    # Spawn KServePredictiveServer (should fail to start)
+    process = _spawn_kserve_predictive_server(folder)
 
     try:
         # Wait for process to exit (should fail fast during server.start())
@@ -248,10 +266,10 @@ def test_server_startup_aborts_with_corrupted_allowlist(
             exit_code != 0
         ), "Server should have failed to start with corrupted allowlist"
     except TimeoutExpired:
-        _stop_mlserver(process)
+        _stop_kserve_predictive_server(process)
         pytest.fail("Server did not exit within timeout - should have failed fast")
     finally:
-        _stop_mlserver(process)
+        _stop_kserve_predictive_server(process)
 
 
 async def test_server_marks_startup_complete_after_successful_load(
@@ -266,9 +284,9 @@ async def test_server_marks_startup_complete_after_successful_load(
     reporting not ready because of the inital startup loading sequence
     once it completes.
     """
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
 
     # Start server with models
     server_task = asyncio.create_task(server.start([sum_model_settings]))
@@ -300,10 +318,13 @@ async def test_server_keeps_startup_incomplete_after_load_failure(
     after startup failure, preventing false positive health checks during the
     race condition window.
     """
-    from mlserver import MLServer
-    from mlserver.errors import MLServerError, ModelNotFound
+    from kserve_predictive_server import KServePredictiveServer
+    from kserve_predictive_server.errors import (
+        KServePredictiveServerError,
+        ModelNotFound,
+    )
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     transports_released = asyncio.Event()
 
     async def transport():
@@ -331,7 +352,9 @@ async def test_server_keeps_startup_incomplete_after_load_failure(
     server_task = asyncio.create_task(server.start([load_error_model_settings]))
 
     # The original model-load error must be preserved through shutdown.
-    with pytest.raises(MLServerError, match="something really bad happened"):
+    with pytest.raises(
+        KServePredictiveServerError, match="something really bad happened"
+    ):
         await server_task
 
     # Verify task actually completed (not hanging)
@@ -355,9 +378,9 @@ async def test_server_startup_cancellation_waits_for_model_load_cleanup(
     prometheus_registry,
     mocker,
 ):
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     load_started = asyncio.Event()
     load_cancelled = asyncio.Event()
     release_load = asyncio.Event()
@@ -420,9 +443,9 @@ async def test_server_startup_preserves_primary_model_error(
     prometheus_registry,
     mocker,
 ):
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     transports_released = asyncio.Event()
     primary_error = RuntimeError("model startup failed")
     secondary_error = RuntimeError("transport failed")
@@ -470,9 +493,9 @@ async def test_server_startup_preserves_primary_error_when_stop_is_cancelled(
     prometheus_registry,
     mocker,
 ):
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     primary_error = RuntimeError("model startup failed")
 
     async def load(_model_settings: ModelSettings):
@@ -507,9 +530,9 @@ async def test_server_startup_cancels_transport_tasks_when_resource_cleanup_fail
     prometheus_registry,
     mocker,
 ):
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     transport_count = 2 + int(server._metrics_server is not None)
     transports_started = asyncio.Event()
     transports_cancelled = asyncio.Event()
@@ -564,9 +587,9 @@ async def test_server_startup_cleans_up_blocked_transport_after_sibling_failure(
     prometheus_registry,
     mocker,
 ):
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     assert server._inference_pool_registry is not None
     original_registry_close = server._inference_pool_registry.close
     registry_close = mocker.patch.object(
@@ -651,9 +674,9 @@ async def test_server_startup_with_no_models(
     This tests the edge case where an empty model list should still
     complete startup successfully and mark startup as complete.
     """
-    from mlserver import MLServer
+    from kserve_predictive_server import KServePredictiveServer
 
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     server_task = asyncio.create_task(server.start([]))  # Empty list
 
     try:

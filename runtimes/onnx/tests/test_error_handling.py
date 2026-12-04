@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Tests for ONNX error handling and edge cases."""
 
 import os
@@ -5,12 +19,12 @@ import onnx
 import pytest
 from onnx import TensorProto, helper
 
-from mlserver_onnx import OnnxModel
-from mlserver.errors import InvalidModelURI, ModelLoadError
+from kserve_predictive_server_onnx import OnnxModel
+from kserve_predictive_server.errors import InvalidModelURI, ModelLoadError
 
 from .conftest import TEST_MODEL_IR_VERSION, TEST_MODEL_OPSET_VERSION
-from mlserver.settings import ModelSettings
-from mlserver.types import RequestInput
+from kserve_predictive_server.settings import ModelSettings
+from kserve_predictive_server.types import RequestInput
 
 
 async def test_extra_inputs_ignored(model: OnnxModel, inference_request):

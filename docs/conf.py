@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Configuration file for the Sphinx documentation builder.
 #
 # This file only contains a selection of the most common options. For a full
@@ -18,13 +35,13 @@
 # -- Project information -----------------------------------------------------
 import sphinx_material
 
-project = "MLServer"
-copyright = "2024, Seldon Technologies"
-html_title = "MLServer Documentation"
-author = "Seldon Technologies and Open Data Hub"
+project = "KServe Predictive Server"
+copyright = "2024, Seldon Technologies; 2026, The KServe Authors"
+html_title = "KServe Predictive Server Documentation"
+author = "Seldon Technologies and The KServe Authors"
 
 # The full version, including alpha/beta/rc tags
-release = "1.7.0.dev0"
+release = "0.1.0"
 
 
 # -- General configuration ---------------------------------------------------
@@ -75,11 +92,11 @@ html_theme = "sphinx_material"
 if html_theme == "sphinx_material":
     html_theme_options = {
         "google_analytics_account": "",
-        "base_url": "https://mlserver.readthedocs.io",
+        "base_url": "https://kserve_predictive_server.readthedocs.io",
         "color_primary": "teal",
         "color_accent": "light-blue",
-        "repo_url": "https://github.com/opendatahub-io/MLServer/",
-        "repo_name": "MLServer",
+        "repo_url": "https://github.com/kserve/predictive-server/",
+        "repo_name": "KServe Predictive Server",
         "globaltoc_depth": 4,
         "globaltoc_collapse": True,
         "globaltoc_includehidden": True,
