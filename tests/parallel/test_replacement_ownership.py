@@ -1,11 +1,25 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Automatic replacement owns and rolls back partially acquired candidates."""
 
 import asyncio
 
 import pytest
 
-from mlserver.parallel.registry import InferencePoolRegistry
-from mlserver.parallel.worker import Worker
+from kserve_predictive_server.parallel.registry import InferencePoolRegistry
+from kserve_predictive_server.parallel.worker import Worker
 from tests.fixtures import SumModel
 
 from .test_lifecycle_recovery import wait_until
@@ -24,7 +38,7 @@ def settings(settings, request):
 
 
 def fail_acquisition(monkeypatch, boundary):
-    from mlserver.parallel import worker as worker_module
+    from kserve_predictive_server.parallel import worker as worker_module
 
     candidates, queues = [], []
     primary = OSError("replacement acquisition failed")
@@ -106,7 +120,9 @@ async def test_automatic_failed_acquisition_retires_only_candidate(
 
         monkeypatch.setattr(pool, "_start_worker", start)
         monkeypatch.setattr(pool, "_finish_restart", finish)
-        monkeypatch.setattr("mlserver.parallel.pool.random.uniform", lambda *_: 0)
+        monkeypatch.setattr(
+            "kserve_predictive_server.parallel.pool.random.uniform", lambda *_: 0
+        )
         if cleanup_failure:
             monkeypatch.setattr(Worker, "retire_queues", retire)
         victim.kill()
@@ -177,7 +193,9 @@ async def test_accepted_replacement_rollback_survives_waiter_cancellation(
 
         monkeypatch.setattr(Worker, "retire_queues", retire)
         monkeypatch.setattr(pool, "_finish_restart", finish)
-        monkeypatch.setattr("mlserver.parallel.pool.random.uniform", lambda *_: 0)
+        monkeypatch.setattr(
+            "kserve_predictive_server.parallel.pool.random.uniform", lambda *_: 0
+        )
         victim.kill()
         await asyncio.wait_for(entered.wait(), 5)
         candidate = candidates[0]

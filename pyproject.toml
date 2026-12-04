@@ -1,23 +1,44 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 [tool.poetry]
-name = "mlserver"
-version = "1.7.0.dev0"
-description = "MLServer"
-authors = ["Seldon Technologies Ltd. <hello@seldon.io>"]
+name = "kserve-predictive-server"
+version = "0.1.0"
+description = "KServe Predictive Server"
+authors = [
+    "Seldon Technologies Ltd. <hello@seldon.io>",
+    "The KServe Authors",
+]
 license = "Apache-2.0"
 readme = "README.md"
 classifiers = [
     "Operating System :: POSIX",
     "Operating System :: MacOS"
 ]
-include =  ["mlserver/rest/openapi/*.json"]
+include =  ["kserve_predictive_server/rest/openapi/*.json", "NOTICE"]
 
 [tool.poetry.scripts]
-mlserver = 'mlserver.cli:main'
+kserve-predictive-server = 'kserve_predictive_server.cli:main'
+kps = 'kserve_predictive_server.cli:main'
 
 [tool.black]
 exclude = '''
 (
-  mlserver\.egg-info
+  kserve_predictive_server\.egg-info
   | \.mypy_cache
   | \.git
   | \.tox
@@ -30,7 +51,7 @@ exclude = '''
 ignore_missing_imports = true
 plugins = "pydantic.mypy"
 exclude = [
-  'mlserver\.egg-info',
+  'kserve_predictive_server\.egg-info',
   '\.mypy_cache',
   '\.git',
   '\.tox',
@@ -112,25 +133,16 @@ httpx-sse = ">=0.3.1,<0.5.0"
 [tool.poetry.group.docker.dependencies]
 tensorflow = "^2.16"
 
-[tool.poetry.group.odh-runtimes]
+[tool.poetry.group.onnx-cuda]
 optional = true
 
-[tool.poetry.group.odh-runtimes.dependencies]
-mlserver-sklearn = {path = "./runtimes/sklearn", develop = true}
-mlserver-xgboost = {path = "./runtimes/xgboost", develop = true}
-mlserver-lightgbm = {path = "./runtimes/lightgbm", develop = true}
-mlserver-onnx = {path = "./runtimes/onnx", develop = true, extras = ["cpu"]}
+[tool.poetry.group.onnx-cuda.dependencies]
+kserve-predictive-server-onnx = {path = "./runtimes/onnx", develop = true, extras = ["cuda"]}
 
-[tool.poetry.group.odh-runtimes-cuda]
+[tool.poetry.group.cuda-dev]
 optional = true
 
-[tool.poetry.group.odh-runtimes-cuda.dependencies]
-mlserver-onnx = {path = "./runtimes/onnx", develop = true, extras = ["cuda"]}
-
-[tool.poetry.group.odh-runtimes-cuda-dev]
-optional = true
-
-[tool.poetry.group.odh-runtimes-cuda-dev.dependencies]
+[tool.poetry.group.cuda-dev.dependencies]
 nvidia-cuda-nvrtc-cu12 = "~=12.0"
 nvidia-cuda-runtime-cu12 = "~=12.0"
 nvidia-cublas-cu12 = "~=12.0"
@@ -145,10 +157,10 @@ nvidia-cudnn-cu12 = "~=9.0"
 optional = true
 
 [tool.poetry.group.all-runtimes.dependencies]
-mlserver-sklearn = {path = "./runtimes/sklearn", develop = true}
-mlserver-xgboost = {path = "./runtimes/xgboost", develop = true}
-mlserver-lightgbm = {path = "./runtimes/lightgbm", develop = true}
-mlserver-onnx = {path = "./runtimes/onnx", develop = true, extras = ["cpu"]}
+kserve-predictive-server-sklearn = {path = "./runtimes/sklearn", develop = true}
+kserve-predictive-server-xgboost = {path = "./runtimes/xgboost", develop = true}
+kserve-predictive-server-lightgbm = {path = "./runtimes/lightgbm", develop = true}
+kserve-predictive-server-onnx = {path = "./runtimes/onnx", develop = true, extras = ["cpu"]}
 
 [tool.poetry.group.all-runtimes-dev]
 optional = true

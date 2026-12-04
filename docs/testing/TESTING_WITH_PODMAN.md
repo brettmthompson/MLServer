@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Testing with Podman Instead of Docker
 
-This guide explains how to run MLServer's Docker-dependent tests using Podman as a Docker replacement.
+This guide explains how to run KServe Predictive Server's Docker-dependent tests using Podman as a Docker replacement.
 
 ## Prerequisites
 
@@ -70,7 +86,7 @@ poetry run pytest tests/rest
 
 ```bash
 # Core tests
-poetry run tox -e mlserver-venv
+poetry run tox -e kserve-predictive-server-venv
 
 # All runtimes
 poetry run tox -e all-runtimes-venv
@@ -80,7 +96,7 @@ poetry run tox -e all-runtimes-venv
 
 ```bash
 # Core tests (requires conda installed)
-poetry run tox -e mlserver-conda
+poetry run tox -e kserve-predictive-server-conda
 
 # All runtimes (requires conda installed)
 poetry run tox -e all-runtimes-conda

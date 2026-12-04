@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 import aiohttp
 import socket
@@ -16,11 +33,17 @@ from aiohttp.client_exceptions import (
 )
 from aiohttp_retry import RetryClient, ExponentialRetry
 
-from mlserver.logging import logger
-from mlserver.utils import generate_uuid
-from mlserver.types import RepositoryIndexResponse, InferenceRequest, InferenceResponse
+from kserve_predictive_server.logging import logger
+from kserve_predictive_server.utils import generate_uuid
+from kserve_predictive_server.types import (
+    RepositoryIndexResponse,
+    InferenceRequest,
+    InferenceResponse,
+)
 
-TEST_TRUSTED_RUNTIMES_ARTIFACT_ENV = "MLSERVER_TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH"
+TEST_TRUSTED_RUNTIMES_ARTIFACT_ENV = (
+    "KSERVE_PREDICTIVE_SERVER_TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH"
+)
 
 
 async def wait_for_event_or_task(
@@ -121,7 +144,7 @@ async def _pack_with_venv(version: tuple[int, int], req_txt: str, tarball_path: 
     import tarfile
 
     uuid = generate_uuid()
-    env_name = f"mlserver-{uuid}"
+    env_name = f"kserve-predictive-server-{uuid}"
 
     # Create a temporary directory for the venv
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -158,7 +181,7 @@ async def _pack_with_conda(version: tuple[int, int], env_yml: str, tarball_path:
     """
     uuid = generate_uuid()
     fixed_env_yml = _inject_python_version(version, env_yml, tarball_path)
-    env_name = f"mlserver-{uuid}"
+    env_name = f"kserve-predictive-server-{uuid}"
     try:
         await _run(f"conda env create -n {env_name} -f {fixed_env_yml}")
         # NOTE: We exclude Python's symlink into 3.1 for >=3.11

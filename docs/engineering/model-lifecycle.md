@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Model lifecycle: theory of operation
 
-This document describes model management within one MLServer process and its
+This document describes model management within one KServe Predictive Server process and its
 workers. It is the reference for lifecycle changes and for future instrumentation.
 The state names below describe the implementation; they are not new public API
 values. Committed state is held in memory, not a durable transaction log.
@@ -233,10 +249,10 @@ dependency installed, run that native matrix with either probe-loop policy:
 
 ```sh
 poetry run pytest tests/parallel/test_zmq_acquisition.py
-MLSERVER_TEST_SOCKET_LOOP_POLICY=uvloop poetry run pytest tests/parallel/test_zmq_acquisition.py
+KSERVE_PREDICTIVE_SERVER_TEST_SOCKET_LOOP_POLICY=uvloop poetry run pytest tests/parallel/test_zmq_acquisition.py
 ```
 
-The default probe policy is standard asyncio. `MLSERVER_TEST_SOCKET_EVIDENCE` can
+The default probe policy is standard asyncio. `KSERVE_PREDICTIVE_SERVER_TEST_SOCKET_EVIDENCE` can
 select a directory for child status/stderr; otherwise pytest's temporary directory
 is used. These controls affect tests only. Process/queue tests use local trusted
 fixtures and synchronization; they require no downloaded model or GPU.
@@ -287,7 +303,7 @@ other instances. Partial route-registration failure also revokes routes it added
 ## Worker recovery
 
 Pool and worker constructors now create lightweight owners. Internal pool users
-await `start()` before using a dispatcher; normal `MLServer(settings)` followed
+await `start()` before using a dispatcher; normal `KServe Predictive Server(settings)` followed
 by `await server.start(...)` is unchanged. `InferencePoolRegistry.load_model()`
 ensures activation itself, including for dynamic named/environment pools.
 The registry retains the pool under its key before activation. Same-key loads

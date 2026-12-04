@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Normal spawned-worker integration for the optional ZeroMQ data plane."""
 
 import asyncio
@@ -14,21 +28,24 @@ from pytest_mock import MockerFixture
 
 pytest.importorskip("zmq")
 
-from mlserver.codecs import NumpyCodec  # noqa: E402
-from mlserver.grpc import dataplane_pb2 as pb  # noqa: E402
-from mlserver.grpc.buffers import convert_request  # noqa: E402
-from mlserver.model import MLModel  # noqa: E402
-from mlserver.parallel.errors import WorkerError  # noqa: E402
-from mlserver.parallel.messages import (  # noqa: E402
+from kserve_predictive_server.codecs import NumpyCodec  # noqa: E402
+from kserve_predictive_server.grpc import dataplane_pb2 as pb  # noqa: E402
+from kserve_predictive_server.grpc.buffers import convert_request  # noqa: E402
+from kserve_predictive_server.model import MLModel  # noqa: E402
+from kserve_predictive_server.parallel.errors import WorkerError  # noqa: E402
+from kserve_predictive_server.parallel.messages import (  # noqa: E402
     ModelRequestMessage,
     ModelUpdateType,
 )
-from mlserver.parallel.model import ParallelModel  # noqa: E402
-from mlserver.parallel.pool import InferencePool  # noqa: E402
-from mlserver.parallel.worker import Worker  # noqa: E402
-from mlserver.rest.worker import RAW_INFER_METHOD, RawReply  # noqa: E402
-from mlserver.settings import ModelSettings, Settings  # noqa: E402
-from mlserver.types import InferenceRequest  # noqa: E402
+from kserve_predictive_server.parallel.model import ParallelModel  # noqa: E402
+from kserve_predictive_server.parallel.pool import InferencePool  # noqa: E402
+from kserve_predictive_server.parallel.worker import Worker  # noqa: E402
+from kserve_predictive_server.rest.worker import (  # noqa: E402
+    RAW_INFER_METHOD,
+    RawReply,
+)
+from kserve_predictive_server.settings import ModelSettings, Settings  # noqa: E402
+from kserve_predictive_server.types import InferenceRequest  # noqa: E402
 
 from ..fixtures import ErrorModel  # noqa: E402
 

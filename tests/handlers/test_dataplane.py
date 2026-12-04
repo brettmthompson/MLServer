@@ -1,9 +1,26 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import uuid
 
-from mlserver.errors import ModelNotReady
-from mlserver.settings import ModelSettings, ModelParameters
-from mlserver.types import MetadataTensor, TensorData
+from kserve_predictive_server.errors import ModelNotReady
+from kserve_predictive_server.settings import ModelSettings, ModelParameters
+from kserve_predictive_server.types import MetadataTensor, TensorData
 
 from ..fixtures import SumModel
 
@@ -51,13 +68,16 @@ async def test_ready_with_failed_dynamic_model(
 
     Fixture already loads sum-model which is ready=True.
     """
-    from mlserver.errors import MLServerError, ModelNotFound
+    from kserve_predictive_server.errors import (
+        KServePredictiveServerError,
+        ModelNotFound,
+    )
 
     # Verify we start in ready state (sum-model from fixture is ready)
     assert await data_plane.ready()
 
     # Load one failing model (removed from registry on failure)
-    with pytest.raises(MLServerError):
+    with pytest.raises(KServePredictiveServerError):
         await model_registry.load(load_error_model_settings)
 
     # Health check should return True because error-model was removed
@@ -336,7 +356,10 @@ async def test_runtimes_handler_production_mode(data_plane):
     assert isinstance(response.allowed_model_implementations, list)
     assert len(response.allowed_model_implementations) > 0
     # Should include builtin runtimes
-    assert "mlserver_sklearn.SKLearnModel" in response.allowed_model_implementations
+    assert (
+        "kserve_predictive_server_sklearn.SKLearnModel"
+        in response.allowed_model_implementations
+    )
 
 
 async def test_runtimes_handler_development_mode(development_mode, data_plane):
@@ -353,7 +376,7 @@ async def test_runtimes_handler_empty_allowlist(empty_allowlist_mode):
     Note: We skip the data_plane fixture since empty_allowlist_mode prevents
     models from loading. We call the method directly instead.
     """
-    from mlserver.handlers import DataPlane
+    from kserve_predictive_server.handlers import DataPlane
 
     # Call runtimes() static method - it doesn't need DataPlane instance
     # since it only reads from settings files
@@ -375,7 +398,7 @@ async def test_runtimes_handler_returns_sorted_list(data_plane):
 
 async def test_runtimes_handler_includes_all_implementations(data_plane):
     """Test that DataPlane.runtimes() includes all allowlisted implementations."""
-    import mlserver.settings as mlserver_settings
+    import kserve_predictive_server.settings as kserve_predictive_server_settings
     from conftest import TEST_ONLY_EXTRA_IMPLEMENTATIONS
 
     response = await data_plane.runtimes()
@@ -384,7 +407,7 @@ async def test_runtimes_handler_includes_all_implementations(data_plane):
     implementations_set = set(response.allowed_model_implementations)
 
     # Should include all builtin runtimes
-    for builtin in mlserver_settings.ALLOWED_MODEL_IMPLEMENTATIONS:
+    for builtin in kserve_predictive_server_settings.ALLOWED_MODEL_IMPLEMENTATIONS:
         assert builtin in implementations_set
 
     # Should include test-only implementations
@@ -394,7 +417,7 @@ async def test_runtimes_handler_includes_all_implementations(data_plane):
 
 async def test_runtimes_handler_returns_correct_type(data_plane):
     """Test that DataPlane.runtimes() returns RuntimeSecurityResponse type."""
-    from mlserver.types import RuntimeSecurityResponse
+    from kserve_predictive_server.types import RuntimeSecurityResponse
 
     response = await data_plane.runtimes()
 

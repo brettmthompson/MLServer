@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # API Reference
 
-MLServer implements the [V2 Inference Protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol) over both REST (HTTP/1.1) and gRPC (HTTP/2) transports.
+KServe Predictive Server implements the [V2 Inference Protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol) over both REST (HTTP/1.1) and gRPC (HTTP/2) transports.
 
 ---
 
@@ -22,7 +38,7 @@ All REST endpoints live under the `/v2` prefix and follow the V2 Inference Proto
 
 | Method | Path | Description | Response |
 |--------|------|-------------|----------|
-| GET | `/v2/health/live` | Server liveness probe | `200` while MLServer responds; model availability is not checked |
+| GET | `/v2/health/live` | Server liveness probe | `200` while KServe Predictive Server responds; model availability is not checked |
 | GET | `/v2/health/ready` | Server readiness probe | `200` if ready, `400` otherwise |
 
 ### Server Metadata
@@ -36,8 +52,8 @@ All REST endpoints live under the `/v2` prefix and follow the V2 Inference Proto
 
 ```json
 {
-  "name": "mlserver",
-  "version": "1.7.0",
+  "name": "kserve_predictive_server",
+  "version": "0.1.0",
   "extensions": ["model_repository", "runtime_security"]
 }
 ```
@@ -48,8 +64,8 @@ All REST endpoints live under the `/v2` prefix and follow the V2 Inference Proto
 {
   "mode": "PRODUCTION",
   "allowed_model_implementations": [
-    "mlserver_sklearn.SKLearnModel",
-    "mlserver_xgboost.XGBoostModel"
+    "kserve_predictive_server_sklearn.SKLearnModel",
+    "kserve_predictive_server_xgboost.XGBoostModel"
   ]
 }
 ```
@@ -82,7 +98,7 @@ All REST endpoints live under the `/v2` prefix and follow the V2 Inference Proto
 #### Repository index request
 
 The repository index request supports the standard `ready` field and the
-MLServer-specific `include_registry_models` extension:
+KServe Predictive Server-specific `include_registry_models` extension:
 
 ```json
 {
@@ -202,7 +218,7 @@ MLServer-specific `include_registry_models` extension:
 {
   "name": "iris-sklearn",
   "versions": ["v1", "v2"],
-  "platform": "mlserver",
+  "platform": "kserve_predictive_server",
   "inputs": [
     { "name": "input-0", "datatype": "FP32", "shape": [-1, 4] }
   ],
@@ -405,9 +421,9 @@ Errors return appropriate HTTP status codes with a JSON body:
 
 ### gRPC Errors
 
-MLServer errors are mapped to gRPC status codes:
+KServe Predictive Server errors are mapped to gRPC status codes:
 
-| HTTP status on `MLServerError` | gRPC status |
+| HTTP status on `KServePredictiveServerError` | gRPC status |
 |-----------|-------------|
 | 400 (for example, `ModelNotReady`) | `INVALID_ARGUMENT` |
 | 404 (`ModelNotFound`) | `NOT_FOUND` |
@@ -438,7 +454,7 @@ When `metrics_endpoint` is set (default: `/metrics`), a Prometheus-compatible me
 
 ## Codec System
 
-MLServer uses a two-level codec system to convert between V2 tensor format and native Python types:
+KServe Predictive Server uses a two-level codec system to convert between V2 tensor format and native Python types:
 
 ### Content Type Hints
 
@@ -459,10 +475,10 @@ Set `content_type` in the request or input `parameters` to select a codec:
 
 ### Decorator-based Codecs
 
-Use the `@mlserver.codecs.decode_args` decorator on your `predict` method to automatically decode inputs by name:
+Use the `@kserve_predictive_server.codecs.decode_args` decorator on your `predict` method to automatically decode inputs by name:
 
 ```python
-from mlserver.codecs import decode_args
+from kserve_predictive_server.codecs import decode_args
 
 class MyModel(MLModel):
     @decode_args
@@ -525,13 +541,13 @@ class MyModel(MLModel):
 
 ### Environment Variables
 
-All settings can be set via environment variables with the `MLSERVER_` prefix:
+All settings can be set via environment variables with the `KSERVE_PREDICTIVE_SERVER_` prefix:
 
 ```bash
-MLSERVER_HTTP_PORT=9090
-MLSERVER_GRPC_PORT=9091
-MLSERVER_DEBUG=true
-MLSERVER_PARALLEL_WORKERS=4
+KSERVE_PREDICTIVE_SERVER_HTTP_PORT=9090
+KSERVE_PREDICTIVE_SERVER_GRPC_PORT=9091
+KSERVE_PREDICTIVE_SERVER_DEBUG=true
+KSERVE_PREDICTIVE_SERVER_PARALLEL_WORKERS=4
 ```
 
-Model-specific settings use the `MLSERVER_MODEL_` prefix.
+Model-specific settings use the `KSERVE_PREDICTIVE_SERVER_MODEL_` prefix.

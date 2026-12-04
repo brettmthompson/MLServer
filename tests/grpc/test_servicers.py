@@ -1,22 +1,39 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import grpc
 import numpy as np
 import pytest
 from pytest_lazyfixture import lazy_fixture
 
 
-from mlserver.cloudevents import (
+from kserve_predictive_server.cloudevents import (
     CLOUDEVENTS_HEADER_SPECVERSION_DEFAULT,
     CLOUDEVENTS_HEADER_SPECVERSION,
 )
-from mlserver.grpc import dataplane_pb2 as pb
-from mlserver.grpc.converters import (
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.converters import (
     InferTensorContentsConverter,
     InferInputTensorConverter,
     InferOutputTensorConverter,
 )
-from mlserver.raw import pack, unpack
-from mlserver.types import Datatype
-from mlserver import __version__
+from kserve_predictive_server.raw import pack, unpack
+from kserve_predictive_server.types import Datatype
+from kserve_predictive_server import __version__
 
 
 async def test_server_live(inference_service_stub):
@@ -53,7 +70,7 @@ async def test_server_metadata(inference_service_stub):
     req = pb.ServerMetadataRequest()
     response = await inference_service_stub.ServerMetadata(req)
 
-    assert response.name == "mlserver"
+    assert response.name == "kserve-predictive-server"
     assert response.version == __version__
     assert response.extensions == ["model_repository", "runtime_security"]
 
@@ -333,7 +350,8 @@ async def test_runtime_security_grpc_production_mode(inference_service_stub):
     assert len(response.allowed_model_implementations.items) > 0
     # Should include builtin runtimes
     assert (
-        "mlserver_sklearn.SKLearnModel" in response.allowed_model_implementations.items
+        "kserve_predictive_server_sklearn.SKLearnModel"
+        in response.allowed_model_implementations.items
     )
 
 
@@ -366,7 +384,7 @@ async def test_runtime_security_grpc_includes_all_implementations(
     inference_service_stub,
 ):
     """Test that gRPC RuntimeSecurity includes all allowlisted implementations."""
-    import mlserver.settings as mlserver_settings
+    import kserve_predictive_server.settings as kserve_predictive_server_settings
     from conftest import TEST_ONLY_EXTRA_IMPLEMENTATIONS
 
     request = pb.RuntimeSecurityRequest()
@@ -376,7 +394,7 @@ async def test_runtime_security_grpc_includes_all_implementations(
     implementations_set = set(response.allowed_model_implementations.items)
 
     # Should include all builtin runtimes
-    for builtin in mlserver_settings.ALLOWED_MODEL_IMPLEMENTATIONS:
+    for builtin in kserve_predictive_server_settings.ALLOWED_MODEL_IMPLEMENTATIONS:
         assert builtin in implementations_set
 
     # Should include test-only implementations

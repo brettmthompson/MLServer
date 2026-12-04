@@ -1,22 +1,36 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Direct unit tests for the BYTES batching normalization logic.
 
 These test _bytes_mode, _standalone_elements, and
-_normalize_bytes_entries in mlserver/batching/requests.py directly —
+_normalize_bytes_entries in kserve_predictive_server/batching/requests.py directly —
 the least-covered, most subtle code in the binary tensor feature
 (mixed-representation BYTES batching).
 """
 
-from mlserver.batching.requests import (
+from kserve_predictive_server.batching.requests import (
     _bytes_mode,
     _normalize_bytes_entries,
     _standalone_elements,
 )
-from mlserver.codecs.numpy import (
+from kserve_predictive_server.codecs.numpy import (
     LOGICAL_BYTES_ELEMENTS,
     LOGICAL_BYTES_SENTINEL,
     _set_logical_elements,
 )
-from mlserver.types import Parameters, RequestInput, TensorData
+from kserve_predictive_server.types import Parameters, RequestInput, TensorData
 
 
 def _input(data, shape=None, datatype="BYTES", parameters=None):

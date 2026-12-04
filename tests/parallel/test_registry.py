@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import os
 import asyncio
@@ -6,14 +23,17 @@ from copy import deepcopy
 from typing import cast
 from unittest.mock import patch
 
-from mlserver.env import Environment, compute_hash_of_file
-from mlserver.model import MLModel
-from mlserver.settings import Settings, ModelSettings, ModelParameters
-from mlserver.types import InferenceRequest
-from mlserver.codecs import StringCodec
-from mlserver.parallel.errors import EnvironmentNotFound, InferencePoolUnavailable
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.registry import (
+from kserve_predictive_server.env import Environment, compute_hash_of_file
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.settings import Settings, ModelSettings, ModelParameters
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.codecs import StringCodec
+from kserve_predictive_server.parallel.errors import (
+    EnvironmentNotFound,
+    InferencePoolUnavailable,
+)
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.registry import (
     InferencePoolRegistry,
     _set_environment_hash,
     _get_environment_hash,
@@ -134,7 +154,7 @@ async def test_get_pool_lock_matches_loading_and_unloading_environment_identity(
         return "environment-hash"
 
     mocker.patch(
-        "mlserver.parallel.registry.compute_hash_of_string",
+        "kserve_predictive_server.parallel.registry.compute_hash_of_string",
         new=hash_environment_path,
     )
     settings = deepcopy(sum_model_settings)
@@ -169,10 +189,12 @@ async def test_get_pool_lock_distinguishes_empty_gid_in_custom_environment(
         return "environment-hash"
 
     mocker.patch(
-        "mlserver.parallel.registry.compute_hash_of_string", new=hash_environment
+        "kserve_predictive_server.parallel.registry.compute_hash_of_string",
+        new=hash_environment,
     )
     mocker.patch(
-        "mlserver.parallel.registry.compute_hash_of_file", new=hash_environment
+        "kserve_predictive_server.parallel.registry.compute_hash_of_file",
+        new=hash_environment,
     )
 
     none_settings = deepcopy(sum_model_settings)
@@ -215,7 +237,7 @@ async def test_get_pool_lock_uses_environment_tarball_identity(
         return "environment-hash"
 
     mocker.patch(
-        "mlserver.parallel.registry.compute_hash_of_file",
+        "kserve_predictive_server.parallel.registry.compute_hash_of_file",
         new=hash_environment_tarball,
     )
     first_settings = deepcopy(sum_model_settings)
@@ -1077,7 +1099,7 @@ async def test_same_gid_no_redundant_pool_spawn(
     loaded_a = await inference_pool_registry.load_model(SumModel(settings_a))
     existing_pool = inference_pool_registry._pools[shared_gid]
 
-    with patch("mlserver.parallel.registry.InferencePool") as MockPool:
+    with patch("kserve_predictive_server.parallel.registry.InferencePool") as MockPool:
         loaded_b = await inference_pool_registry.load_model(SumModel(settings_b))
         MockPool.assert_not_called()
 

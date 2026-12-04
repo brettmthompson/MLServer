@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Inference accounting belongs to the frontend, even with worker JSON."""
 
 import os
@@ -7,15 +21,15 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pytest_mock import MockerFixture
 
-from mlserver.errors import ModelNotFound, ModelNotReady
-from mlserver.handlers import DataPlane
-from mlserver.model import MLModel
-from mlserver.parallel.messages import ModelResponseMessage
-from mlserver.parallel.errors import WorkerError
-from mlserver.parallel.model import ParallelModel
-from mlserver.rest.worker import RawEndpoints, RawReply
-from mlserver.settings import ModelSettings, Settings
-from mlserver.types import InferenceRequest
+from kserve_predictive_server.errors import ModelNotFound, ModelNotReady
+from kserve_predictive_server.handlers import DataPlane
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.messages import ModelResponseMessage
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.rest.worker import RawEndpoints, RawReply
+from kserve_predictive_server.settings import ModelSettings, Settings
+from kserve_predictive_server.types import InferenceRequest
 
 from .test_worker import request
 
@@ -139,9 +153,10 @@ async def test_duration_includes_dispatch_and_excludes_worker_json_conversion(
 ):
     clock = [0.0]
     mocker.patch(
-        "mlserver.handlers.dataplane.perf_counter", side_effect=lambda: clock[0]
+        "kserve_predictive_server.handlers.dataplane.perf_counter",
+        side_effect=lambda: clock[0],
     )
-    mocker.patch("mlserver.rest.worker.perf_counter", return_value=0.0)
+    mocker.patch("kserve_predictive_server.rest.worker.perf_counter", return_value=0.0)
     before = snapshot(data_plane, selected_model.name, None)
 
     async def dispatch(message) -> ModelResponseMessage:

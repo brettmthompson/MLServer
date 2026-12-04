@@ -1,15 +1,32 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import os
 import pytest
 import random
 
 from collections.abc import Awaitable, Callable, Generator
 
-from mlserver.utils import generate_uuid
-from mlserver.types import InferenceRequest, TensorData
-from mlserver.model import MLModel
-from mlserver.context import model_context
-from mlserver.batching.adaptive import AdaptiveBatcher
-from mlserver.settings import ModelSettings
+from kserve_predictive_server.utils import generate_uuid
+from kserve_predictive_server.types import InferenceRequest, TensorData
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.context import model_context
+from kserve_predictive_server.batching.adaptive import AdaptiveBatcher
+from kserve_predictive_server.settings import ModelSettings
 
 from ..conftest import TESTDATA_PATH
 

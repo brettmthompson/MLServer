@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Testing with Venv and Conda Environments
 
-This guide provides an overview of how MLServer tests support both venv and conda environments, how to configure tests for each scenario, and the underlying mechanisms.
+This guide provides an overview of how KServe Predictive Server tests support both venv and conda environments, how to configure tests for each scenario, and the underlying mechanisms.
 
 ## Table of Contents
 
@@ -18,12 +34,12 @@ This guide provides an overview of how MLServer tests support both venv and cond
 
 ## Overview
 
-MLServer's test suite supports testing custom Python environments in **two modes**:
+KServe Predictive Server's test suite supports testing custom Python environments in **two modes**:
 
 1. **Venv mode** (default): Uses Python `venv` and `pip` to create environment tarballs
 2. **Conda mode**: Uses `conda` and `conda-pack` to create environment tarballs
 
-Both approaches create compatible tarballs that work with MLServer's `Environment` class, which is **environment-manager agnostic**.
+Both approaches create compatible tarballs that work with KServe Predictive Server's `Environment` class, which is **environment-manager agnostic**.
 
 ### Key Features
 
@@ -41,7 +57,7 @@ Both approaches create compatible tarballs that work with MLServer's `Environmen
 
 ```bash
 # Core tests
-poetry run tox -e mlserver-venv
+poetry run tox -e kserve-predictive-server-venv
 
 # All runtimes
 poetry run tox -e all-runtimes-venv
@@ -53,7 +69,7 @@ The optional transport has dedicated environments that install the `zmq` extra
 inside tox and fail immediately if it cannot be imported:
 
 ```bash
-poetry run tox -e mlserver-venv-zmq
+poetry run tox -e kserve-predictive-server-venv-zmq
 poetry run tox -e all-runtimes-venv-zmq
 ```
 
@@ -66,7 +82,7 @@ fails if any required job fails, is cancelled, or is skipped.
 
 ```bash
 # Core tests (requires conda installed)
-poetry run tox -e mlserver-conda
+poetry run tox -e kserve-predictive-server-conda
 
 # All runtimes (requires conda installed)
 poetry run tox -e all-runtimes-conda
@@ -79,8 +95,8 @@ When running pytest directly (without tox), set the required environment variabl
 ```bash
 # Required by tests/cli (environment.yml template rendering)
 export GITHUB_SERVER_URL="${GITHUB_SERVER_URL:-https://github.com}"
-export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-opendatahub-io/MLServer}"
-export GITHUB_REF="${GITHUB_REF:-refs/heads/master}"
+export GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-kserve/predictive-server}"
+export GITHUB_REF="${GITHUB_REF:-refs/heads/main}"
 
 ```
 
@@ -153,7 +169,7 @@ def get_python_versions() -> list[tuple[int, int]]:
 
 The four base environments select core/combined suites and venv/conda behavior:
 
-| Feature | `mlserver-venv` | `mlserver-conda` | `all-runtimes-venv` | `all-runtimes-conda` |
+| Feature | `kserve-predictive-server-venv` | `kserve-predictive-server-conda` | `all-runtimes-venv` | `all-runtimes-conda` |
 |---------|-----------------|-------------------|---------------------|----------------------|
 | Conda usage | Disabled | Enabled | Disabled | Enabled |
 | Python versions | Current only | All (3.11-3.12) | Current only | All (3.11-3.12) |
@@ -162,7 +178,7 @@ The four base environments select core/combined suites and venv/conda behavior:
 | Speed | Faster (pip install) | Slower (conda install) | Faster (pip install) | Slower (conda install) |
 | Tarball source | environment.txt | environment.yml | environment.txt | environment.yml |
 | Environment variable | `USE_CONDA=false` | `USE_CONDA=true` | `USE_CONDA=false` | `USE_CONDA=true` |
-| Tox command | `poetry run tox -e mlserver-venv` | `poetry run tox -e mlserver-conda` | `poetry run tox -e all-runtimes-venv` | `poetry run tox -e all-runtimes-conda` |
+| Tox command | `poetry run tox -e kserve-predictive-server-venv` | `poetry run tox -e kserve-predictive-server-conda` | `poetry run tox -e all-runtimes-venv` | `poetry run tox -e all-runtimes-conda` |
 
 ### Dependency Groups
 
@@ -170,10 +186,9 @@ The project defines separate Poetry dependency groups for runtime packages:
 
 | Group | Runtimes | Purpose |
 |-------|----------|---------|
-| `odh-runtimes` | sklearn, xgboost, lightgbm, onnx | ODH-shipped runtimes used for production builds and constraints |
-| `odh-runtimes-cuda` | onnx (cuda extra) | CUDA-accelerated ONNX runtime. Requires GPU hardware for CUDA tests. Run via `make test-cuda` or `tox -c ./runtimes/onnx -e cuda`. CPU tests run automatically in CI via `tox -c ./runtimes/onnx`. |
-| `odh-runtimes-cuda-dev` | nvidia-cublas-cu12, nvidia-cudnn-cu12, nvidia-cuda-runtime-cu12, etc. | NVIDIA CUDA shared libraries installed via pip for dev/test on bare metal (no system CUDA toolkit required). Included automatically by `make install-dev-odh-cuda`. |
-| `all-runtimes` | All of the above (sklearn, xgboost, lightgbm, onnx) | Full set used for testing |
+| `all-runtimes` | sklearn, xgboost, lightgbm, onnx | Runtime dependencies used for production builds and full-suite testing |
+| `onnx-cuda` | onnx (cuda extra) | CUDA-accelerated ONNX runtime. Requires GPU hardware for CUDA tests. Run via `make test-cuda` or `tox -c ./runtimes/onnx -e cuda`. CPU tests run automatically in CI via `tox -c ./runtimes/onnx`. |
+| `cuda-dev` | nvidia-cublas-cu12, nvidia-cudnn-cu12, nvidia-cuda-runtime-cu12, etc. | NVIDIA CUDA shared libraries installed via pip for dev/test on bare metal (no system CUDA toolkit required). Included automatically by `make install-dev-cuda`. |
 
 ---
 
@@ -189,17 +204,17 @@ When `USE_CONDA=false` (venv mode, default):
    ../../.
    ```
 
-   Note: `../../.` installs the local MLServer package
+   Note: `../../.` installs the local KServe Predictive Server package
 
 2. **Environment creation**: For each Python version:
    ```bash
-   python3.11 -m venv --copies /tmp/mlserver-<uuid>
+   python3.11 -m venv --copies /tmp/kserve-predictive-server-<uuid>
    ```
 
 3. **Dependency installation**:
    ```bash
-   /tmp/mlserver-<uuid>/bin/pip install --upgrade pip
-   /tmp/mlserver-<uuid>/bin/pip install -r tests/testdata/environment.txt
+   /tmp/kserve-predictive-server-<uuid>/bin/pip install --upgrade pip
+   /tmp/kserve-predictive-server-<uuid>/bin/pip install -r tests/testdata/environment.txt
    ```
 
 4. **Tarball packaging**: Creates `.tar.gz` with identical structure to conda-pack:
@@ -228,7 +243,7 @@ When `USE_CONDA=true` (or `1`, `yes`):
      - python == 3.12
      - scikit-learn == 1.6.1
      - pip:
-         - mlserver @ git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git@${GITHUB_REF}
+         - kserve_predictive_server @ git+${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git@${GITHUB_REF}
    ```
 
 2. **Python version injection**: The test infrastructure dynamically modifies the environment.yml to test multiple Python versions:
@@ -238,13 +253,13 @@ When `USE_CONDA=true` (or `1`, `yes`):
 
 3. **Environment creation**: For each Python version:
    ```bash
-   conda env create -n mlserver-<uuid> -f environment-py311.yml
+   conda env create -n kserve-predictive-server-<uuid> -f environment-py311.yml
    ```
 
 4. **Tarball packaging**:
    ```bash
    conda-pack --ignore-missing-files --exclude lib/python3.1 \
-     -n mlserver-<uuid> -o tests/testdata/.cache/environment-py311.tar.gz
+     -n kserve-predictive-server-<uuid> -o tests/testdata/.cache/environment-py311.tar.gz
    ```
 
 5. **Cleanup**: Conda environment removed after packaging
@@ -304,4 +319,4 @@ tests/env/test_env.py::test_from_tarball[py312] PASSED
 
 ## Summary
 
-Choose the mode that fits your development environment. Both venv and conda produce identical test results and compatible MLServer environments. See the [Tox Environments](#tox-environments) table for a full comparison.
+Choose the mode that fits your development environment. Both venv and conda produce identical test results and compatible KServe Predictive Server environments. See the [Tox Environments](#tox-environments) table for a full comparison.

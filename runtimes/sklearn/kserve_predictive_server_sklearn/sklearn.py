@@ -1,0 +1,149 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+import logging
+
+import joblib
+
+from sklearn.pipeline import Pipeline
+
+from kserve_predictive_server.codecs import NumpyCodec, NumpyRequestCodec, PandasCodec
+from kserve_predictive_server.errors import InferenceError
+from kserve_predictive_server.logging import logger
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.types import (
+    InferenceRequest,
+    InferenceResponse,
+    ResponseOutput,
+    RequestOutput,
+)
+from kserve_predictive_server.utils import get_model_uri
+
+PREDICT_FN_KEY = "predict_fn"
+PREDICT_OUTPUT = "predict"
+PREDICT_PROBA_OUTPUT = "predict_proba"
+PREDICT_TRANSFORM = "transform"
+VALID_OUTPUTS = [PREDICT_OUTPUT, PREDICT_PROBA_OUTPUT, PREDICT_TRANSFORM]
+
+WELLKNOWN_MODEL_FILENAMES = ["model.joblib", "model.pickle", "model.pkl"]
+
+_SKLEARN_LOGGERS = ("sklearn", "joblib")
+
+
+class SKLearnModel(MLModel):
+    """
+    Implementation of the MLModel interface to load and serve `scikit-learn`
+    models persisted with `joblib`.
+    """
+
+    def _configure_framework_logger(self) -> None:
+        """Align sklearn/joblib loggers with the server's effective log level."""
+        level = self._kserve_predictive_server_log_level
+        for name in _SKLEARN_LOGGERS:
+            logging.getLogger(name).setLevel(level)
+        logger.debug(
+            "Configured %s framework logger to %s",
+            "/".join(_SKLEARN_LOGGERS),
+            logging.getLevelName(level),
+        )
+
+    async def load(self) -> bool:
+        model_uri = await get_model_uri(
+            self._settings, wellknown_filenames=WELLKNOWN_MODEL_FILENAMES
+        )
+        self._model = joblib.load(model_uri)
+
+        return True
+
+    async def predict(self, payload: InferenceRequest) -> InferenceResponse:
+        payload = self._check_request(payload)
+
+        outputs = self._get_model_outputs(payload)
+
+        return InferenceResponse(
+            model_name=self.name,
+            model_version=self.version,
+            outputs=outputs,
+        )
+
+    def _check_request(self, payload: InferenceRequest) -> InferenceRequest:
+        if not payload.outputs:
+            found_predict_fn = False
+            if self.settings.parameters:
+                if self.settings.parameters.extra:
+                    if PREDICT_FN_KEY in self.settings.parameters.extra:
+                        payload.outputs = [
+                            RequestOutput(
+                                name=self.settings.parameters.extra[PREDICT_FN_KEY]
+                            )
+                        ]
+                        found_predict_fn = True
+            # By default, only return the result of `predict()`
+            if not found_predict_fn:
+                payload.outputs = [RequestOutput(name=PREDICT_OUTPUT)]
+        else:
+            for request_output in payload.outputs:
+                if request_output.name not in VALID_OUTPUTS:
+                    raise InferenceError(
+                        f"SKLearnModel only supports '{PREDICT_OUTPUT}', "
+                        f"'{PREDICT_PROBA_OUTPUT}' and "
+                        f"'{PREDICT_TRANSFORM}' as outputs "
+                        f"({request_output.name} was received)"
+                    )
+
+        # Regression models do not support `predict_proba`
+        output_names = [o.name for o in payload.outputs]  # type: ignore
+        if PREDICT_PROBA_OUTPUT in output_names:
+            # Ensure model supports it
+            maybe_regressor = self._model
+            if isinstance(self._model, Pipeline):
+                maybe_regressor = maybe_regressor.steps[-1][-1]
+
+            if not hasattr(maybe_regressor, PREDICT_PROBA_OUTPUT):
+                raise InferenceError(
+                    f"{type(maybe_regressor)} models do not support "
+                    f"'{PREDICT_PROBA_OUTPUT}"
+                )
+
+        return payload
+
+    def _get_model_outputs(self, payload: InferenceRequest) -> list[ResponseOutput]:
+        decoded_request = self.decode_request(payload, default_codec=NumpyRequestCodec)
+
+        outputs = []
+        for request_output in payload.outputs:  # type: ignore
+            predict_fn = getattr(self._model, request_output.name)
+            y = predict_fn(decoded_request)
+
+            # If output is a Pandas DataFrame, encode it manually
+            if PandasCodec.can_encode(y):
+                if len(payload.outputs) > 1:  # type: ignore
+                    all_output_names = [o.name for o in payload.outputs]  # type: ignore
+                    raise InferenceError(
+                        f"{request_output.name} returned columnar data of type"
+                        f" {type(y)} and {all_output_names} were"
+                        f" requested. Cannot encode multiple columnar data responses"
+                        f" into one response."
+                    )
+
+                # Use PandasCodec manually, to obtain the list of outputs
+                return PandasCodec.encode_outputs(y)
+
+            output = self.encode(y, request_output, default_codec=NumpyCodec)
+            outputs.append(output)
+
+        return outputs

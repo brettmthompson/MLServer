@@ -1,7 +1,7 @@
 {
   "name": "sum-model",
   "versions": ["sum-model/v1.2.3"],
-  "platform": "mlserver",
+  "platform": "kserve-predictive-server",
   "inputs": [
     {
       "datatype": "FP32",

@@ -1,8 +1,27 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Content Type Decoding
 
-MLServer extends the V2 inference protocol by adding support for a `content_type` annotation.
+KServe Predictive Server extends the V2 inference protocol by adding support for a `content_type` annotation.
 This annotation can be provided either through the model metadata `parameters`, or through the input `parameters`.
-By leveraging the `content_type` annotation, we can provide the necessary information to MLServer so that it can _decode_ the input payload from the "wire" V2 protocol to something meaningful to the model / user (e.g. a NumPy array).
+By leveraging the `content_type` annotation, we can provide the necessary information to KServe Predictive Server so that it can _decode_ the input payload from the "wire" V2 protocol to something meaningful to the model / user (e.g. a NumPy array).
 
 This example will walk you through some examples which illustrate how this works, and how it can be extended.
 
@@ -18,9 +37,9 @@ Later on, we will extend this runtime by adding custom _codecs_ that will decode
 %%writefile runtime.py
 import json
 
-from mlserver import MLModel
-from mlserver.types import InferenceRequest, InferenceResponse, ResponseOutput
-from mlserver.codecs import DecodedParameterName
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse, ResponseOutput
+from kserve_predictive_server.codecs import DecodedParameterName
 
 _to_exclude = {
     "parameters": {DecodedParameterName, "headers"},
@@ -62,7 +81,7 @@ This method will check what's the right content type for each input in the follo
 ### Model Settings
 
 In order to enable this runtime, we will also create a `model-settings.json` file.
-This file should be present (or accessible from) in the folder where we run `mlserver start .`.
+This file should be present (or accessible from) in the folder where we run `kserve-predictive-server start .`.
 
 
 ```python
@@ -77,7 +96,7 @@ This file should be present (or accessible from) in the folder where we run `mls
 ## Request Inputs
 
 Our initial step will be to decide the content type based on the incoming `inputs[].parameters` field.
-For this, we will start our MLServer in the background (e.g. running `mlserver start .`)
+For this, we will start our KServe Predictive Server in the background (e.g. running `kserve-predictive-server start .`)
 
 
 ```python
@@ -115,7 +134,7 @@ response = requests.post(
 ### Codecs
 
 As you've probably already noticed, writing request payloads compliant with both the V2 Inference Protocol requires a certain knowledge about both the V2 spec and the structure expected by each content type.
-To account for this and simplify usage, the MLServer package exposes a set of utilities which will help you interact with your models via the V2 protocol.
+To account for this and simplify usage, the KServe Predictive Server package exposes a set of utilities which will help you interact with your models via the V2 protocol.
 
 These helpers are mainly shaped as _"codecs"_.
 That is, abstractions which know how to _"encode"_ and _"decode"_ arbitrary Python datatypes to and from the V2 Inference Protocol.
@@ -130,8 +149,8 @@ Following with our previous example, the same code could be rewritten using code
 import requests
 import numpy as np
 
-from mlserver.types import InferenceRequest, InferenceResponse
-from mlserver.codecs import NumpyCodec, StringCodec
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server.codecs import NumpyCodec, StringCodec
 
 parameters_np = np.array([[1, 2], [3, 4]])
 parameters_str = ["hello world 😁"]
@@ -190,7 +209,7 @@ This can be done by extending the `model-settings.json` file, and adding a secti
 }
 ```
 
-After adding this metadata, we will re-start MLServer (e.g. `mlserver start .`) and we will send a new request without any explicit `parameters`.
+After adding this metadata, we will re-start KServe Predictive Server (e.g. `kserve-predictive-server start .`) and we will send a new request without any explicit `parameters`.
 
 
 ```python
@@ -219,7 +238,7 @@ response = requests.post(
 )
 ```
 
-As you should be able to see in the server logs, MLServer will cross-reference the input names against the model metadata to find the right content type.
+As you should be able to see in the server logs, KServe Predictive Server will cross-reference the input names against the model metadata to find the right content type.
 
 ### Custom Codecs
 
@@ -238,15 +257,15 @@ import json
 
 from PIL import Image
 
-from mlserver import MLModel
-from mlserver.types import (
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import (
     InferenceRequest,
     InferenceResponse,
     RequestInput,
     ResponseOutput,
 )
-from mlserver.codecs import NumpyCodec, register_input_codec, DecodedParameterName
-from mlserver.codecs.utils import InputOrOutput
+from kserve_predictive_server.codecs import NumpyCodec, register_input_codec, DecodedParameterName
+from kserve_predictive_server.codecs.utils import InputOrOutput
 
 
 _to_exclude = {
@@ -330,7 +349,7 @@ class EchoRuntime(MLModel):
         return InferenceResponse(model_name=self.name, outputs=outputs)
 ```
 
-We should now be able to restart our instance of MLServer (i.e. with the `mlserver start .` command), to send a few test requests.
+We should now be able to restart our instance of KServe Predictive Server (i.e. with the `kserve-predictive-server start .` command), to send a few test requests.
 
 
 ```python
@@ -383,7 +402,7 @@ response = requests.post(
 )
 ```
 
-As you should be able to see in the MLServer logs, the server is now able to decode the payload into a Pillow image.
+As you should be able to see in the KServe Predictive Server logs, the server is now able to decode the payload into a Pillow image.
 This example also illustrates how `Codec` objects can be compatible with multiple `datatype` values (e.g. tensor and `BYTES` in this case).
 
 ## Request Codecs
@@ -399,9 +418,9 @@ To illustrate this, we will first tweak our `EchoRuntime` so that it prints the 
 %%writefile runtime.py
 import json
 
-from mlserver import MLModel
-from mlserver.types import InferenceRequest, InferenceResponse, ResponseOutput
-from mlserver.codecs import DecodedParameterName
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse, ResponseOutput
+from kserve_predictive_server.codecs import DecodedParameterName
 
 _to_exclude = {
     "parameters": {DecodedParameterName},
@@ -434,7 +453,7 @@ class EchoRuntime(MLModel):
 
 ```
 
-We should now be able to restart our instance of MLServer (i.e. with the `mlserver start .` command), to send a few test requests.
+We should now be able to restart our instance of KServe Predictive Server (i.e. with the `kserve-predictive-server start .` command), to send a few test requests.
 
 
 ```python

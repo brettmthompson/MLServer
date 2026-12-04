@@ -1,12 +1,26 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """A spawned child is owned before dispatcher registration can suspend."""
 
 import asyncio
 
 import pytest
 
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.registry import InferencePoolRegistry
-from mlserver.registry import MultiModelRegistry
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.registry import InferencePoolRegistry
+from kserve_predictive_server.registry import MultiModelRegistry
 
 from .test_lifecycle_recovery import assert_worker_models, wait_until
 
@@ -49,7 +63,7 @@ async def test_exit_before_registration_remains_owned(
     pool = pools._default_pool if pools is not None else InferencePool(settings)
     await (pools or pool).start()
     originals = list(pool._workers.values())
-    from mlserver.parallel import pool as pool_module
+    from kserve_predictive_server.parallel import pool as pool_module
 
     original_spawn, original_stop = pool_module._spawn_worker, pool.on_worker_stop
     spawned, exits = [], {}
@@ -157,7 +171,7 @@ async def test_ordinary_early_exit_restores_committed_model(
         model_operation_timeout=10,
     )
     originals, replacements = list(pool._workers.values()), []
-    from mlserver.parallel import pool as pool_module
+    from kserve_predictive_server.parallel import pool as pool_module
 
     original_spawn = pool_module._spawn_worker
 
@@ -214,7 +228,9 @@ async def test_simultaneous_loss_during_staging_keeps_restart_owners(
     await pool.start()
     originals = list(pool._workers.values())
     entered, release = asyncio.Event(), asyncio.Event()
-    monkeypatch.setattr("mlserver.parallel.pool.random.uniform", lambda *_: 0)
+    monkeypatch.setattr(
+        "kserve_predictive_server.parallel.pool.random.uniform", lambda *_: 0
+    )
 
     async def later_hook(model):
         entered.set()

@@ -1,15 +1,28 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Tests for shared runtime validation utilities."""
 
 import pytest
 
-from mlserver.cli._runtime_utils import (
+from kserve_predictive_server.cli._runtime_utils import (
     calculate_runtime_requirements,
     check_destination_collision,
     validate_module_coverage,
     validate_module_name,
     validate_nested_runtime_package_coverage,
 )
-from mlserver.settings import ALLOWED_MODEL_IMPLEMENTATIONS
 
 
 def test_validate_module_name_accepts_valid():
@@ -69,15 +82,14 @@ def test_calculate_runtime_requirements_required_modules():
         "custom.RuntimeA",
         "custom.RuntimeB",
         "other.Runtime",
-        "mlserver_sklearn.SKLearnModel",
+        "kserve_predictive_server_sklearn.SKLearnModel",
     ]
 
     required_modules, _ = calculate_runtime_requirements(
         custom_runtimes,
-        ALLOWED_MODEL_IMPLEMENTATIONS,
     )
 
-    assert required_modules == {"custom", "other"}
+    assert required_modules == {"custom", "other", "kserve_predictive_server_sklearn"}
 
 
 def test_calculate_runtime_requirements_nested_packages():
@@ -85,12 +97,11 @@ def test_calculate_runtime_requirements_nested_packages():
         "acme.runtime.CustomRuntime",
         "acme.nested.OtherRuntime",
         "flat.Runtime",
-        "mlserver_sklearn.SKLearnModel",
+        "kserve_predictive_server_sklearn.SKLearnModel",
     ]
 
     _, required_nested_packages = calculate_runtime_requirements(
         custom_runtimes,
-        ALLOWED_MODEL_IMPLEMENTATIONS,
     )
 
     assert required_nested_packages == {"acme"}

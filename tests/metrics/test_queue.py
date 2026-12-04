@@ -1,18 +1,37 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 
-from mlserver.model import MLModel
-from mlserver.types import InferenceRequest
-from mlserver.server import MLServer
-from mlserver.settings import Settings
-from mlserver.metrics.context import MODEL_NAME_LABEL
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.server import KServePredictiveServer
+from kserve_predictive_server.settings import Settings
+from kserve_predictive_server.metrics.context import MODEL_NAME_LABEL
 
 from ..utils import RESTClient
 from .utils import MetricsClient, find_metric
 
 
 @pytest.fixture
-async def rest_client(mlserver: MLServer, settings: Settings):
+async def rest_client(
+    kserve_predictive_server: KServePredictiveServer, settings: Settings
+):
     http_server = f"{settings.host}:{settings.http_port}"
     return RESTClient(http_server)
 

@@ -1,15 +1,34 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Parallel Inference
 
-Out of the box, MLServer includes support to offload inference workloads to a
+Out of the box, KServe Predictive Server includes support to offload inference workloads to a
 pool of workers running in separate processes.
-This allows MLServer to scale out beyond the limitations of the Python
+This allows KServe Predictive Server to scale out beyond the limitations of the Python
 interpreter.
 To learn more about why this can be beneficial, you can check the [concurrency
 section](#concurrency-in-python) below.
 
 ![](../assets/parallel-inference.svg)
 
-By default, MLServer will spin up a pool with only one worker process to run
+By default, KServe Predictive Server will spin up a pool with only one worker process to run
 inference.
 All models will be loaded uniformly across the inference pool workers.
 To read more about advanced settings, please see the [usage section
@@ -26,23 +45,23 @@ This simplifies certain things to the interpreter.
 However, it also adds the limitation that a **single Python process will never
 be able to leverage multiple cores**.
 
-When we think about MLServer's support for [multi-model serving via the Model
+When we think about KServe Predictive Server's support for [multi-model serving via the Model
 Repository](../examples/model-repository/README.md), this could lead to scenarios where a
 **heavily-used model starves the other models** running within the same
-MLServer instance.
+KServe Predictive Server instance.
 Similarly, even if we don't take multi-model serving into account, the **GIL also makes it harder
 to scale inference for a single model**.
 
-To work around this limitation, MLServer offloads the model inference to a pool
+To work around this limitation, KServe Predictive Server offloads the model inference to a pool
 of workers, where each worker is a separate Python process (and thus has its
 own separate GIL).
 This means that we can get full access to the underlying hardware.
 
 ### Overhead
 
-Managing the Inter-Process Communication (IPC) between the main MLServer
+Managing the Inter-Process Communication (IPC) between the main KServe Predictive Server
 process and the inference pool workers brings in some overhead.
-MLServer manages worker processes through `multiprocessing` and uses
+KServe Predictive Server manages worker processes through `multiprocessing` and uses
 `multiprocessing.Queue` for inference messages by default. The optional ZeroMQ
 transport changes inference IPC while retaining queues for model control.
 Both transports serialize requests and responses. See
@@ -59,7 +78,7 @@ usually offset by the benefit of having multiple cores to compute inference on.
 
 ## Usage
 
-By default, MLServer will always create an inference pool with one single
+By default, KServe Predictive Server will always create an inference pool with one single
 worker.
 The number of workers (i.e. the size of the inference pool) can be adjusted
 globally through the server-level `parallel_workers` setting.
@@ -67,10 +86,10 @@ globally through the server-level `parallel_workers` setting.
 ### `parallel_workers`
 
 The `parallel_workers` field of the `settings.json` file (or alternatively, the
-`MLSERVER_PARALLEL_WORKERS` global environment variable) controls the size of
-MLServer's inference pool.
+`KSERVE_PREDICTIVE_SERVER_PARALLEL_WORKERS` global environment variable) controls the size of
+KServe Predictive Server's inference pool.
 The expected values are:
 
 - `N`, where `N > 0`, will create a pool of `N` workers.
 - `0`, will disable the parallel inference feature.
-  In other words, inference will happen within the main MLServer process.
+  In other words, inference will happen within the main KServe Predictive Server process.

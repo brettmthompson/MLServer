@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Public readiness after a terminal failure of one pool's response receiver."""
 
 import asyncio
@@ -6,9 +20,9 @@ import grpc
 import pytest
 from httpx import AsyncClient
 
-from mlserver.grpc import dataplane_pb2 as pb
-from mlserver.grpc.converters import ModelInferRequestConverter
-from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.converters import ModelInferRequestConverter
+from kserve_predictive_server.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
 
 zmq = pytest.importorskip("zmq")
 
@@ -22,16 +36,22 @@ def settings(settings):
 
 
 async def test_terminal_receiver_withdraws_only_affected_pool(
-    mlserver, rest_client, settings, sum_model_settings, inference_request
+    kserve_predictive_server,
+    rest_client,
+    settings,
+    sum_model_settings,
+    inference_request,
 ):
     async with asyncio.timeout(30):
         await rest_client.wait_until_ready()
         healthy = sum_model_settings
         affected = healthy.model_copy(deep=True, update={"name": "affected"})
         affected.parameters.inference_pool_gid = "isolated"
-        registry = mlserver._model_registry
+        registry = kserve_predictive_server._model_registry
         await registry.load(affected)
-        dispatcher = mlserver._inference_pool_registry._pools["isolated"]._dispatcher
+        dispatcher = kserve_predictive_server._inference_pool_registry._pools[
+            "isolated"
+        ]._dispatcher
         transport = dispatcher._transport
         workers = dispatcher._workers.copy()
 

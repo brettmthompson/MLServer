@@ -1,10 +1,27 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import numpy as np
 import pandas as pd
 
 from typing import Any
 
-from mlserver.types import (
+from kserve_predictive_server.types import (
     InferenceRequest,
     InferenceResponse,
     RequestInput,
@@ -13,18 +30,18 @@ from mlserver.types import (
     ResponseOutput,
     MetadataTensor,
 )
-from mlserver.settings import ModelSettings
-from mlserver.codecs.errors import CodecError
-from mlserver.codecs.utils import (
+from kserve_predictive_server.settings import ModelSettings
+from kserve_predictive_server.codecs.errors import CodecError
+from kserve_predictive_server.codecs.utils import (
     decode_inference_request,
     encode_response_output,
     encode_inference_response,
     SingleInputRequestCodec,
     DecodedParameterName,
 )
-from mlserver.codecs.pandas import PandasCodec
-from mlserver.codecs.numpy import NumpyCodec, NumpyRequestCodec
-from mlserver.codecs.string import StringCodec
+from kserve_predictive_server.codecs.pandas import PandasCodec
+from kserve_predictive_server.codecs.numpy import NumpyCodec, NumpyRequestCodec
+from kserve_predictive_server.codecs.string import StringCodec
 
 
 @pytest.mark.parametrize(

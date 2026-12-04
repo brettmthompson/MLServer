@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Real pending sends must distinguish worker failure from caller cancellation."""
 
 import asyncio
@@ -14,19 +28,24 @@ from pytest_mock import MockerFixture
 
 pytest.importorskip("zmq")
 
-from mlserver.grpc import dataplane_pb2_grpc as rpc  # noqa: E402
-from mlserver.grpc.converters import ModelInferRequestConverter  # noqa: E402
-from mlserver.grpc.servicers import InferenceServicer  # noqa: E402
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers  # noqa: E402
-from mlserver.model import MLModel  # noqa: E402
-from mlserver.parallel.dispatcher import Dispatcher  # noqa: E402
-from mlserver.parallel.errors import WorkerStop  # noqa: E402
-from mlserver.parallel.messages import ModelRequestMessage  # noqa: E402
-from mlserver.parallel.model import ParallelModel  # noqa: E402
-from mlserver.parallel.worker import Worker  # noqa: E402
-from mlserver.parallel.zmq import create_endpoint  # noqa: E402
-from mlserver.rest.app import create_app  # noqa: E402
-from mlserver.types import InferenceRequest  # noqa: E402
+from kserve_predictive_server.grpc import dataplane_pb2_grpc as rpc  # noqa: E402
+from kserve_predictive_server.grpc.converters import (  # noqa: E402
+    ModelInferRequestConverter,
+)
+from kserve_predictive_server.grpc.servicers import InferenceServicer  # noqa: E402
+from kserve_predictive_server.handlers import (  # noqa: E402
+    DataPlane,
+    ModelRepositoryHandlers,
+)
+from kserve_predictive_server.model import MLModel  # noqa: E402
+from kserve_predictive_server.parallel.dispatcher import Dispatcher  # noqa: E402
+from kserve_predictive_server.parallel.errors import WorkerStop  # noqa: E402
+from kserve_predictive_server.parallel.messages import ModelRequestMessage  # noqa: E402
+from kserve_predictive_server.parallel.model import ParallelModel  # noqa: E402
+from kserve_predictive_server.parallel.worker import Worker  # noqa: E402
+from kserve_predictive_server.parallel.zmq import create_endpoint  # noqa: E402
+from kserve_predictive_server.rest.app import create_app  # noqa: E402
+from kserve_predictive_server.types import InferenceRequest  # noqa: E402
 
 
 @dataclass

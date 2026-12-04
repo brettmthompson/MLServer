@@ -1,6 +1,22 @@
-# MLServer Architecture
+<!--
+Copyright 2026 The KServe Authors.
 
-> Internal engineering reference for the MLServer inference platform.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# KServe Predictive Server Architecture
+
+> Internal engineering reference for the KServe Predictive Server inference platform.
 > This document describes the system architecture, component interactions,
 > data flows, and key design patterns used throughout the codebase.
 
@@ -25,7 +41,7 @@
 
 ## System Overview
 
-MLServer is a Python-based inference server implementing the
+KServe Predictive Server is a Python-based inference server implementing the
 [V2 Inference Protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol)
 (also known as the Open Inference Protocol). It serves ML models over REST
 (FastAPI/Uvicorn) and gRPC simultaneously and a dedicated Prometheus metrics endpoint.
@@ -40,7 +56,7 @@ Key architectural properties:
   based on configurable size and time thresholds.
 - **Pluggable runtimes** — model-serving logic is decoupled into runtime
   plugins (sklearn, xgboost, lightgbm, onnx) that extend the `MLModel`
-  base class. The ODH midstream images ship these four runtimes.
+  base class. The default production images ship these four runtimes.
 - **Codec pipeline** — a type-conversion layer that encodes/decodes between
   high-level Python objects (NumPy arrays, Pandas DataFrames) and the
   V2 wire format.
@@ -51,7 +67,7 @@ Key architectural properties:
 
 ## C4 Context Diagram
 
-The system boundary of MLServer and its external interactions.
+The system boundary of KServe Predictive Server and its external interactions.
 
 ![Software Architecture](../diagrams/architecture_animated.gif)
 
@@ -63,7 +79,7 @@ graph TB
         ModelStore["Model Artifact Store<br/>(filesystem / S3 / PVC)"]
     end
 
-    subgraph "MLServer Boundary"
+    subgraph "KServe Predictive Server Boundary"
         direction TB
         REST["REST Server<br/>(FastAPI + Uvicorn)<br/>:8080"]
         GRPC["gRPC Server<br/>(grpcio)<br/>:8081"]
@@ -105,7 +121,7 @@ The primary classes and their relationships.
 classDiagram
     direction LR
 
-    class MLServer {
+    class KServe Predictive Server {
         -Settings _settings
         -RESTServer _rest_server
         -GRPCServer _grpc_server
@@ -226,10 +242,10 @@ classDiagram
         +predict(req) InferenceResponse
     }
 
-    MLServer --> Settings
-    MLServer --> MultiModelRegistry
-    MLServer --> DataPlane
-    MLServer --> InferencePoolRegistry
+    KServe Predictive Server --> Settings
+    KServe Predictive Server --> MultiModelRegistry
+    KServe Predictive Server --> DataPlane
+    KServe Predictive Server --> InferencePoolRegistry
     MultiModelRegistry *-- SingleModelRegistry : contains 1..*
     SingleModelRegistry o-- MLModel : manages versions
     MLModel --> ModelSettings
@@ -310,7 +326,7 @@ hook execution order.
 
 ```mermaid
 sequenceDiagram
-    participant Server as MLServer
+    participant Server as KServe Predictive Server
     participant MMR as MultiModelRegistry
     participant SMR as SingleModelRegistry
     participant Hooks as Registry Hooks
@@ -369,7 +385,7 @@ sequenceDiagram
 
 ## Parallel Inference
 
-How MLServer bypasses the Python GIL using multiprocessing workers,
+How KServe Predictive Server bypasses the Python GIL using multiprocessing workers,
 dispatchers, and message queues.
 
 ![Worker Pool Architecture](../diagrams/worker_pool.png)
@@ -629,14 +645,14 @@ time.
 
 ## Runtime Security
 
-MLServer operates in one of two security modes, determined by the presence
+KServe Predictive Server operates in one of two security modes, determined by the presence
 of a trusted runtimes allowlist file at
-`/etc/mlserver/trusted-runtimes.json`.
+`/etc/kserve_predictive_server/trusted-runtimes.json`.
 
 ```mermaid
 flowchart TB
     START["Server Startup"]
-    CHECK{"Trusted runtimes<br/>allowlist file exists?<br/>/etc/mlserver/trusted-runtimes.json"}
+    CHECK{"Trusted runtimes<br/>allowlist file exists?<br/>/etc/kserve_predictive_server/trusted-runtimes.json"}
 
     subgraph "DEVELOPMENT Mode"
         DEV_LOG["Log: DEVELOPMENT mode<br/>All implementations allowed"]
@@ -686,7 +702,7 @@ Runtime security is enforced at multiple layers (defense in depth):
 |-------|------|------|
 | Settings parse | `ModelSettings` validation | `validate_trusted_runtime` rejects untrusted import paths |
 | Property access | `ModelSettings.implementation` getter | Re-validates on every access in case `implementation_` was mutated |
-| Server startup | `MLServer.start()` | `log_runtime_security_mode()` validates allowlist before any endpoints are accessible |
+| Server startup | `KServe Predictive Server.start()` | `log_runtime_security_mode()` validates allowlist before any endpoints are accessible |
 | Model repository | Discovery scan | Invalid model entries are skipped without crashing the server |
 | CORS validation | `Settings` model validator | Blocks wildcard CORS in every mode; origin regex setting is unsupported |
 | Environment validation | `ModelParameters` model validator | Blocks `environment_tarball` and `environment_path` in PRODUCTION mode |
@@ -699,18 +715,18 @@ All runtime import paths must match the canonical pattern:
 ```
 
 The final segment (class name) must begin with an uppercase letter. Built-in
-runtime aliases (e.g., `mlserver_sklearn.sklearn.SKLearnModel` →
-`mlserver_sklearn.SKLearnModel`) are canonicalized before validation.
+runtime aliases (e.g., `kserve_predictive_server_sklearn.sklearn.SKLearnModel` →
+`kserve_predictive_server_sklearn.SKLearnModel`) are canonicalized before validation.
 
 ---
 
 ## Server Component Layout
 
-How the four server components are initialised and coordinated by `MLServer`.
+How the four server components are initialised and coordinated by `KServe Predictive Server`.
 
 ```mermaid
 flowchart LR
-    subgraph "MLServer.__init__()"
+    subgraph "KServe Predictive Server.__init__()"
         direction TB
         S["Settings"]
         SIG["Signal Handlers<br/>(SIGINT, SIGTERM, SIGQUIT)"]
@@ -734,7 +750,7 @@ flowchart LR
         DP --> GRPC_S["GRPCServer"]
     end
 
-    subgraph "MLServer.start()"
+    subgraph "KServe Predictive Server.start()"
         direction TB
         SEC["Validate runtime security"]
         SEC --> START_ALL["asyncio.gather:<br/>REST.start()<br/>gRPC.start()<br/>Metrics.start()"]
@@ -765,17 +781,17 @@ flowchart LR
 
 ## Configuration Architecture
 
-MLServer uses Pydantic Settings for configuration, supporting environment
+KServe Predictive Server uses Pydantic Settings for configuration, supporting environment
 variables, `.env` files, and JSON configuration files.
 
 ### Configuration Hierarchy
 
 | Scope | Class | Env Prefix | File |
 |-------|-------|------------|------|
-| Server-wide | `Settings` | `MLSERVER_` | `settings.json` |
-| Per-model | `ModelSettings` | `MLSERVER_MODEL_` | `model-settings.json` |
-| Model parameters | `ModelParameters` | `MLSERVER_MODEL_` | nested in `model-settings.json` |
-| CORS | `CORSSettings` | `MLSERVER_` | nested in `settings.json` |
+| Server-wide | `Settings` | `KSERVE_PREDICTIVE_SERVER_` | `settings.json` |
+| Per-model | `ModelSettings` | `KSERVE_PREDICTIVE_SERVER_MODEL_` | `model-settings.json` |
+| Model parameters | `ModelParameters` | `KSERVE_PREDICTIVE_SERVER_MODEL_` | nested in `model-settings.json` |
+| CORS | `CORSSettings` | `KSERVE_PREDICTIVE_SERVER_` | nested in `settings.json` |
 
 ### Key Settings
 
@@ -791,43 +807,43 @@ variables, `.env` files, and JSON configuration files.
 
 ## Runtime Plugins
 
-MLServer uses a pluggable runtime architecture. Each plugin is a separate
+KServe Predictive Server uses a pluggable runtime architecture. Each plugin is a separate
 Python package in the `runtimes/` directory that provides an `MLModel`
 subclass.
 
-#### Shipped Runtimes (included in ODH midstream production images)
+#### Shipped Runtimes (included in default production images)
 
 These runtimes are installed in the container images and covered by the
 default trusted runtimes allowlist:
 
 | Plugin | Package | MLModel Subclass | Framework |
 |--------|---------|-----------------|-----------|
-| scikit-learn | `mlserver-sklearn` | `SKLearnModel` | scikit-learn |
-| XGBoost | `mlserver-xgboost` | `XGBoostModel` | XGBoost |
-| LightGBM | `mlserver-lightgbm` | `LightGBMModel` | LightGBM |
-| ONNX | `mlserver-onnx` | `OnnxModel` | ONNX Runtime |
+| scikit-learn | `kserve-predictive-server-sklearn` | `SKLearnModel` | scikit-learn |
+| XGBoost | `kserve-predictive-server-xgboost` | `XGBoostModel` | XGBoost |
+| LightGBM | `kserve-predictive-server-lightgbm` | `LightGBMModel` | LightGBM |
+| ONNX | `kserve-predictive-server-onnx` | `OnnxModel` | ONNX Runtime |
 
 ### Plugin Contract
 
 Every runtime plugin must:
 
-1. Subclass `mlserver.MLModel`.
+1. Subclass `kserve_predictive_server.MLModel`.
 2. Override `load()` to load model artifacts and return readiness status.
 3. Override `predict()` to perform inference and return an
    `InferenceResponse`.
 4. Optionally override `predict_stream()` for streaming inference.
 5. Optionally override `unload()` to release resources.
 6. Optionally override `_configure_framework_logger()` to align framework
-   log levels with MLServer's configured level.
+   log levels with KServe Predictive Server's configured level.
 
 ### Plugin Discovery
 
 In **DEVELOPMENT** mode, the `implementation` field in `model-settings.json`
-is a Python import path (e.g., `mlserver_sklearn.SKLearnModel`). The model
+is a Python import path (e.g., `kserve_predictive_server_sklearn.SKLearnModel`). The model
 folder is temporarily added to `sys.path` to support custom runtimes.
 
 In **PRODUCTION** mode, only import paths present in the
-`/etc/mlserver/trusted-runtimes.json` allowlist are permitted. Dynamic
+`/etc/kserve_predictive_server/trusted-runtimes.json` allowlist are permitted. Dynamic
 `sys.path` injection and custom environments are disabled.
 
 ---

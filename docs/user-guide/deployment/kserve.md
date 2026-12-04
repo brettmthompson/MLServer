@@ -1,6 +1,25 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Deployment with KServe
 
-MLServer is used as a [Python inference
+KServe Predictive Server is used as a [Python inference
 server](https://kserve.github.io/website/docs/concepts/resources/servingruntime)
 in [KServe (formerly known as KFServing)](https://kserve.github.io/website/).
 This allows for a straightforward avenue to deploy your models into a scalable
@@ -22,7 +41,7 @@ to deploy models trained in common ML frameworks.
 These allow you to deploy your models into a robust infrastructure by just
 pointing to where the model artifacts are stored remotely.
 
-Some of these runtimes leverage MLServer as the core inference server.
+Some of these runtimes leverage KServe Predictive Server as the core inference server.
 Therefore, it should be straightforward to move from your local testing to your
 serving infrastructure.
 
@@ -70,16 +89,16 @@ kubectl apply -f my-inferenceservice-manifest.yaml
 ### Supported Serving Runtimes
 
 As mentioned above, KServe offers support for built-in serving runtimes, some
-of which leverage MLServer as the inference server.
-Below you can find a table listing these runtimes, and the MLServer inference
+of which leverage KServe Predictive Server as the inference server.
+Below you can find a table listing these runtimes, and the KServe Predictive Server inference
 runtime that they correspond to.
 
-| Framework    | MLServer Runtime                           | KServe Serving Runtime | Documentation                                                                                |
+| Framework    | KServe Predictive Server Runtime                           | KServe Serving Runtime | Documentation                                                                                |
 | ------------ | ------------------------------------------ | ---------------------- | -------------------------------------------------------------------------------------------- |
-| Scikit-Learn | [MLServer SKLearn](../../runtimes/sklearn) | `sklearn`              | [SKLearn Serving Runtime](https://kserve.github.io/website/docs/model-serving/predictive-inference/frameworks/sklearn) |
-| XGBoost      | [MLServer XGBoost](../../runtimes/xgboost) | `xgboost`              | [XGBoost Serving Runtime](https://kserve.github.io/website/docs/model-serving/predictive-inference/frameworks/xgboost)    |
+| Scikit-Learn | [KServe Predictive Server SKLearn](../../runtimes/sklearn) | `sklearn`              | [SKLearn Serving Runtime](https://kserve.github.io/website/docs/model-serving/predictive-inference/frameworks/sklearn) |
+| XGBoost      | [KServe Predictive Server XGBoost](../../runtimes/xgboost) | `xgboost`              | [XGBoost Serving Runtime](https://kserve.github.io/website/docs/model-serving/predictive-inference/frameworks/xgboost)    |
 
-Note that, on top of the ones shown above (backed by MLServer), KServe also
+Note that, on top of the ones shown above (backed by KServe Predictive Server), KServe also
 provides a [wider
 set](https://kserve.github.io/website/docs/concepts/resources/servingruntime) of
 serving runtimes.
@@ -90,7 +109,7 @@ documentation](https://kserve.github.io/website/docs/concepts/resources/servingr
 
 Sometimes, the serving runtimes built into KServe may not be enough for our use
 case.
-The framework provided by MLServer makes it easy to [write custom
+The framework provided by KServe Predictive Server makes it easy to [write custom
 runtimes](../../runtimes/custom), which can then get packaged up as images.
 These images then become self-contained model servers with your custom runtime.
 Therefore, it's easy to deploy them into your serving infrastructure leveraging
@@ -101,7 +120,7 @@ runtimes](https://kserve.github.io/website/docs/model-serving/predictive-inferen
 
 The `InferenceService` manifest gives you full control over the containers used
 to deploy your machine learning model.
-This can be leveraged to point your deployment to the [custom MLServer image
+This can be leveraged to point your deployment to the [custom KServe Predictive Server image
 containing your custom logic](../../runtimes/custom).
 For example, if we assume that our custom image has been tagged as
 `my-custom-server:0.1.0`, we could write an `InferenceService` manifest like
@@ -131,7 +150,7 @@ spec:
 As we can see highlighted above, the main points that we'll need to take into
 account are:
 
-- Pointing to our custom MLServer `image` in the custom container section of
+- Pointing to our custom KServe Predictive Server `image` in the custom container section of
   our `InferenceService`.
 - Explicitly choosing the [V2 inference
   protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol) to

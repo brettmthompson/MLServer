@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """A native worker must exit when its independent inference loop fails."""
 
 import asyncio
@@ -9,11 +23,15 @@ import tempfile
 import pytest
 
 zmq = pytest.importorskip("zmq")
-from mlserver.parallel.utils import configure_inference_pool  # noqa: E402
-from mlserver.parallel.messages import ModelResponseMessage  # noqa: E402
-from mlserver.parallel.worker import Worker  # noqa: E402
-from mlserver.parallel.zmq import create_endpoint  # noqa: E402
-from mlserver.settings import Settings  # noqa: E402
+from kserve_predictive_server.parallel.utils import (  # noqa: E402
+    configure_inference_pool,
+)
+from kserve_predictive_server.parallel.messages import (  # noqa: E402
+    ModelResponseMessage,
+)
+from kserve_predictive_server.parallel.worker import Worker  # noqa: E402
+from kserve_predictive_server.parallel.zmq import create_endpoint  # noqa: E402
+from kserve_predictive_server.settings import Settings  # noqa: E402
 
 
 async def test_native_worker_exits_on_data_failure_without_control_sentinel(

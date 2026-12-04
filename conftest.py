@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """
 Root test configuration shared across both `tests/` and `runtimes/*` suites.
 
@@ -10,7 +24,8 @@ which do not inherit from `tests/conftest.py`.
 **Global Default (PRODUCTION mode):**
 The pytest_configure hook sets up PRODUCTION mode globally for all tests by
 creating a trusted-runtimes.json artifact that includes:
-- All built-in runtimes (mlserver_sklearn, mlserver_xgboost, etc.)
+- All built-in runtimes (`kserve_predictive_server_sklearn`,
+  `kserve_predictive_server_xgboost`, etc.)
 - Test-only fixtures (tests.fixtures.SumModel, etc.)
 
 This means tests run in PRODUCTION mode by default without needing any fixture.
@@ -31,14 +46,16 @@ from pathlib import Path
 
 import pytest
 
-import mlserver.settings as mlserver_settings
+import kserve_predictive_server.settings as kserve_predictive_server_settings
 
-TEST_TRUSTED_RUNTIMES_ARTIFACT_ENV = "MLSERVER_TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH"
+TEST_TRUSTED_RUNTIMES_ARTIFACT_ENV = (
+    "KSERVE_PREDICTIVE_SERVER_TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH"
+)
 REPO_ROOT = str(Path(__file__).resolve().parent)
 
 _TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH = None
 _ORIGINAL_GET_TRUSTED_RUNTIMES_ARTIFACT_PATH = (
-    mlserver_settings._get_trusted_runtimes_artifact_path
+    kserve_predictive_server_settings._get_trusted_runtimes_artifact_path
 )
 _TEST_BOOTSTRAP_DIR = None
 _ORIGINAL_PYTHONPATH = None
@@ -62,11 +79,13 @@ TEST_ONLY_EXTRA_IMPLEMENTATIONS = {
 
 
 def _clear_trusted_runtimes_caches() -> None:
-    mlserver_settings.clear_trusted_runtime_caches()
+    kserve_predictive_server_settings.clear_trusted_runtime_caches()
 
 
 def _apply_trusted_runtimes_override(artifact_path: str) -> None:
-    mlserver_settings._get_trusted_runtimes_artifact_path = lambda: artifact_path
+    kserve_predictive_server_settings._get_trusted_runtimes_artifact_path = (
+        lambda: artifact_path
+    )
     _clear_trusted_runtimes_caches()
 
 
@@ -94,13 +113,13 @@ def development_mode(monkeypatch, tmp_path):
     )
     # Set in-process override for current test
     monkeypatch.setattr(
-        mlserver_settings,
+        kserve_predictive_server_settings,
         "_get_trusted_runtimes_artifact_path",
         lambda: str(non_existent),
     )
-    mlserver_settings.clear_trusted_runtime_caches()
+    kserve_predictive_server_settings.clear_trusted_runtime_caches()
     yield
-    mlserver_settings.clear_trusted_runtime_caches()
+    kserve_predictive_server_settings.clear_trusted_runtime_caches()
 
 
 @pytest.fixture
@@ -121,13 +140,13 @@ def empty_allowlist_mode(monkeypatch, tmp_path):
     )
     # Set in-process override for current test
     monkeypatch.setattr(
-        mlserver_settings,
+        kserve_predictive_server_settings,
         "_get_trusted_runtimes_artifact_path",
         lambda: str(artifact_path),
     )
-    mlserver_settings.clear_trusted_runtime_caches()
+    kserve_predictive_server_settings.clear_trusted_runtime_caches()
     yield
-    mlserver_settings.clear_trusted_runtime_caches()
+    kserve_predictive_server_settings.clear_trusted_runtime_caches()
 
 
 def _configure_spawned_python_bootstrap() -> None:
@@ -150,16 +169,19 @@ def _configure_spawned_python_bootstrap() -> None:
     global _ORIGINAL_PYTHONHOME
     _ORIGINAL_PYTHONPATH = os.environ.get("PYTHONPATH")
     _ORIGINAL_PYTHONHOME = os.environ.get("PYTHONHOME")
-    _TEST_BOOTSTRAP_DIR = tempfile.mkdtemp(prefix="mlserver-test-bootstrap-")
+    _TEST_BOOTSTRAP_DIR = tempfile.mkdtemp(
+        prefix="kserve-predictive-server-test-bootstrap-"
+    )
     bootstrap_file = os.path.join(_TEST_BOOTSTRAP_DIR, "sitecustomize.py")
     # sitecustomize.py is a Python startup hook imported automatically when
     # present on PYTHONPATH. We use it to inject the trusted-runtime artifact
-    # override into spawned worker processes before MLServer modules are used.
+    # override into spawned worker processes before KServe Predictive Server
+    # modules are used.
     bootstrap_code = (
         "import os\n"
         f"artifact = os.environ.get('{TEST_TRUSTED_RUNTIMES_ARTIFACT_ENV}')\n"
         "if artifact:\n"
-        "    import mlserver.settings as settings\n"
+        "    import kserve_predictive_server.settings as settings\n"
         "    settings._get_trusted_runtimes_artifact_path = lambda: artifact\n"
         "    settings.clear_trusted_runtime_caches()\n"
     )
@@ -205,7 +227,7 @@ def _configure_test_trusted_runtimes_artifact() -> None:
     """
     global _TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH
     test_allowed_model_implementations = (
-        mlserver_settings.ALLOWED_MODEL_IMPLEMENTATIONS.union(
+        kserve_predictive_server_settings.ALLOWED_MODEL_IMPLEMENTATIONS.union(
             TEST_ONLY_EXTRA_IMPLEMENTATIONS
         )
     )
@@ -229,7 +251,7 @@ def _configure_test_trusted_runtimes_artifact() -> None:
 def _cleanup_test_trusted_runtimes_artifact() -> None:
     global _TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH
     artifact_path = _TEST_TRUSTED_RUNTIMES_ARTIFACT_PATH
-    mlserver_settings._get_trusted_runtimes_artifact_path = (
+    kserve_predictive_server_settings._get_trusted_runtimes_artifact_path = (
         _ORIGINAL_GET_TRUSTED_RUNTIMES_ARTIFACT_PATH
     )
     if artifact_path and os.path.isfile(artifact_path):

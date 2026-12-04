@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 
 import pytest
@@ -6,15 +23,15 @@ from pytest_lazyfixture import lazy_fixture
 from httpx import AsyncClient
 from httpx_sse import aconnect_sse
 
-from mlserver import __version__
-from mlserver.batching.adaptive import AdaptiveBatcher
-from mlserver.handlers import DataPlane
-from mlserver.settings import ModelSettings
-from mlserver.model import MLModel
-from mlserver.parallel.errors import NoWorkersAvailable
-from mlserver.parallel.model import ParallelModel
-from mlserver.registry import MultiModelRegistry
-from mlserver.types import (
+from kserve_predictive_server import __version__
+from kserve_predictive_server.batching.adaptive import AdaptiveBatcher
+from kserve_predictive_server.handlers import DataPlane
+from kserve_predictive_server.settings import ModelSettings
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.errors import NoWorkersAvailable
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.types import (
     InferenceRequest,
     InferenceResponse,
     MetadataServerResponse,
@@ -24,7 +41,7 @@ from mlserver.types import (
     TensorData,
     RepositoryIndexRequest,
 )
-from mlserver.cloudevents import (
+from kserve_predictive_server.cloudevents import (
     CLOUDEVENTS_HEADER_SPECVERSION_DEFAULT,
     CLOUDEVENTS_HEADER_SPECVERSION,
 )
@@ -59,7 +76,7 @@ async def test_metadata(rest_client: AsyncClient):
 
     metadata = MetadataServerResponse.model_validate(response.json())
 
-    assert metadata.name == "mlserver"
+    assert metadata.name == "kserve-predictive-server"
     assert metadata.version == __version__
     assert metadata.extensions == ["model_repository", "runtime_security"]
 
@@ -471,7 +488,10 @@ async def test_runtimes_endpoint_production_mode(rest_client):
     assert isinstance(data["allowed_model_implementations"], list)
     assert len(data["allowed_model_implementations"]) > 0
     # Should include builtin runtimes
-    assert "mlserver_sklearn.SKLearnModel" in data["allowed_model_implementations"]
+    assert (
+        "kserve_predictive_server_sklearn.SKLearnModel"
+        in data["allowed_model_implementations"]
+    )
 
 
 async def test_runtimes_endpoint_development_mode(development_mode, rest_client):
@@ -489,7 +509,7 @@ async def test_runtimes_endpoint_development_mode(development_mode, rest_client)
 
 async def test_runtimes_endpoint_schema_validation(rest_client):
     """Test that /v2/runtimes response matches RuntimeSecurityResponse schema."""
-    from mlserver.types import RuntimeSecurityResponse
+    from kserve_predictive_server.types import RuntimeSecurityResponse
 
     endpoint = "/v2/runtimes"
     response = await rest_client.get(endpoint)
@@ -508,7 +528,7 @@ async def test_runtimes_endpoint_schema_validation(rest_client):
 
 async def test_runtimes_endpoint_includes_all_implementations(rest_client):
     """Test that /v2/runtimes includes all allowlisted implementations."""
-    import mlserver.settings as mlserver_settings
+    import kserve_predictive_server.settings as kserve_predictive_server_settings
     from conftest import TEST_ONLY_EXTRA_IMPLEMENTATIONS
 
     endpoint = "/v2/runtimes"
@@ -519,7 +539,7 @@ async def test_runtimes_endpoint_includes_all_implementations(rest_client):
     implementations_set = set(data["allowed_model_implementations"])
 
     # Should include all builtin runtimes
-    for builtin in mlserver_settings.ALLOWED_MODEL_IMPLEMENTATIONS:
+    for builtin in kserve_predictive_server_settings.ALLOWED_MODEL_IMPLEMENTATIONS:
         assert builtin in implementations_set
 
     # Should include test-only implementations

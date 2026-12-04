@@ -1,6 +1,25 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Multi-model serving and the Model Repository API
 
-A single MLServer process can serve multiple models (and multiple versions of
+A single KServe Predictive Server process can serve multiple models (and multiple versions of
 the same model) under different paths. This example uses two models:
 
 | Name               | Framework      | Path                              |
@@ -11,7 +30,7 @@ the same model) under different paths. This example uses two models:
 That layout is multi-model serving: both models are loaded at startup and
 reachable on their own inference URLs.
 
-On top of that, MLServer exposes a **Model Repository API** to list, unload,
+On top of that, KServe Predictive Server exposes a **Model Repository API** to list, unload,
 and load models at runtime. It follows [Triton's Model Repository
 extension](https://github.com/triton-inference-server/server/blob/master/docs/protocol/extension_model_repository.md)
 to the V2 dataplane.
@@ -36,11 +55,11 @@ The repository is a folder per model, each with its own `model-settings.json`:
 
 ## Serving
 
-Start MLServer from this directory. By default it **loads every model** in the
+Start KServe Predictive Server from this directory. By default it **loads every model** in the
 repository.
 
 ```shell
-mlserver start .
+kserve-predictive-server start .
 ```
 
 ## List available models

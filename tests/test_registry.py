@@ -1,25 +1,46 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import asyncio
 import json
 
 from asyncio import CancelledError
 
-from mlserver.model import MLModel
-from mlserver.errors import (
-    MLServerError,
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.errors import (
+    KServePredictiveServerError,
     ModelNotFound,
     ModelLoadError,
     ModelUnloadError,
 )
-from mlserver.registry import MultiModelRegistry, SingleModelRegistry, model_initialiser
-from mlserver.registry import (
+from kserve_predictive_server.registry import (
+    MultiModelRegistry,
+    SingleModelRegistry,
+    model_initialiser,
+)
+from kserve_predictive_server.registry import (
     _LoadObserver,
     _LoadOutcome,
     _ModelLoadHook,
     _model_load_hook,
 )
-from mlserver.parallel.errors import WorkerError
-from mlserver.settings import ModelSettings, ModelParameters
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.settings import ModelSettings, ModelParameters
 
 from .fixtures import SlowModel, SumModel
 
@@ -317,7 +338,7 @@ async def test_model_load_error(
     """
     Test that models failing to load are removed from registry.
     """
-    with pytest.raises(MLServerError):
+    with pytest.raises(KServePredictiveServerError):
         await model_registry.load(load_error_model_settings)
 
     # Model should NOT be in registry (removed on load failure)
@@ -1475,7 +1496,9 @@ async def test_reload_new_model_load_failure_preserves_old_model(
     )
 
     # Reload should fail
-    with pytest.raises(MLServerError, match="something really bad happened"):
+    with pytest.raises(
+        KServePredictiveServerError, match="something really bad happened"
+    ):
         await registry.load(failing_settings)
 
     # Old model should still be in registry and ready
@@ -1517,7 +1540,9 @@ async def test_reload_old_model_unload_failure_keeps_new_model_and_increments_me
     )
 
     # Reload should fail because old model unload fails
-    with pytest.raises(MLServerError, match="something really bad happened"):
+    with pytest.raises(
+        KServePredictiveServerError, match="something really bad happened"
+    ):
         await registry.load(new_settings)
 
     # New model should be in registry and ready

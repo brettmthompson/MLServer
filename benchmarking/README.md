@@ -1,6 +1,25 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Benchmarking
 
-These tools benchmark MLServer over gRPC and REST. The k6 examples use the
+These tools benchmark KServe Predictive Server over gRPC and REST. The k6 examples use the
 local test server. The mixed-model runner can also target a deployed replica.
 
 ## Previously recorded single-model inference results
@@ -54,7 +73,7 @@ The model has been set up so as to leverage adaptive batching (i.e. grouping
 several requests together on the fly).
 
 At the end of the benchmark, the benchmark scenarios will unload the used model
-from the MLServer instance.
+from the KServe Predictive Server instance.
 
 ### Multi-model k6 scenario
 
@@ -69,7 +88,7 @@ Both protocols use the same model sequence and their corresponding V2 fixtures.
 ### Mixed-model measurements
 
 The mixed-model runner supports V2 gRPC (the default) and ordinary V2 JSON
-REST. It runs against one MLServer replica so repository operations and inference reach
+REST. It runs against one KServe Predictive Server replica so repository operations and inference reach
 the same catalog. Start with a disposable repository. The scenario performs
 the specified model loads and unloads. Running the benchmark against an existing
 server requires no ONNX installation on the client.
@@ -78,7 +97,7 @@ To check the runner before collecting a baseline, run the following from the
 repository root. These checks cover output validation, missed arrivals, REST
 error reporting, and client deadlines with a real worker over both protocols.
 The checks run on CPU and start their own local servers. Only the large gRPC
-response check loads an ONNX model. If `onnx` or `mlserver-onnx` is missing
+response check loads an ONNX model. If `onnx` or `kserve-predictive-server-onnx` is missing
 from the Poetry environment, pytest skips that check and runs the others.
 
 ```sh
@@ -86,11 +105,11 @@ poetry run python -m pytest tests/benchmarking/check_mixed_model.py
 ```
 
 To generate and serve the ONNX example locally, run these commands from the
-repository root in a Poetry environment with `onnx` and `mlserver-onnx` installed.
+repository root in a Poetry environment with `onnx` and `kserve-predictive-server-onnx` installed.
 
 ```sh
 poetry run python -m benchmarking.mixed_model.example /tmp/w1-example
-poetry run mlserver start /tmp/w1-example/models
+poetry run kserve-predictive-server start /tmp/w1-example/models
 ```
 
 Run the scenario in a second terminal.
@@ -116,7 +135,7 @@ The gRPC client accepts serialized responses up to 4 MiB by default. For a
 model with larger outputs, add `--grpc-max-receive-message-bytes 67108864`
 to the runner command to allow up to 64 MiB per response, including protobuf
 overhead. The option accepts 1 through 2147483647 bytes. The report records
-the effective limit in `deployment.grpc_max_receive_message_bytes`. MLServer's
+the effective limit in `deployment.grpc_max_receive_message_bytes`. KServe Predictive Server's
 `grpc_max_message_length` sets the server's send and receive limits separately
 from the client. A reply must fit both the server's send limit and the client's
 receive limit. The client option applies only to gRPC.
@@ -187,11 +206,11 @@ measured arrivals is present and `incomplete` when measured arrivals are missing
   the other resources continue.
 - **Optional execution trace.** For ordinary unary gRPC and default JSON REST inference
   with parallel workers, set the following in server `settings.json` and capture server
-  stdout using either the default text formatter or MLServer structured JSON logging.
+  stdout using either the default text formatter or KServe Predictive Server structured JSON logging.
 
   ```json
   {"logging_settings": {"version": 1, "disable_existing_loggers": false,
-    "loggers": {"mlserver.parallel.execution": {"level": "DEBUG", "propagate": true}}}}
+    "loggers": {"kserve_predictive_server.parallel.execution": {"level": "DEBUG", "propagate": true}}}}
   ```
 
   After worker activity settles, use the following command. It associates the
@@ -205,7 +224,7 @@ measured arrivals is present and `incomplete` when measured arrivals are missing
 
   ```sh
   poetry run python -m benchmarking.mixed_model.report /tmp/w1-run.sqlite \
-    --worker-log /tmp/mlserver.log
+    --worker-log /tmp/kserve_predictive_server.log
   ```
 
 Keep the database for comparisons. Its `run`, `attempt`, `lifecycle` and

@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import os
 import shutil
@@ -13,21 +30,29 @@ from starlette_exporter import PrometheusMiddleware
 from prometheus_client.registry import REGISTRY, CollectorRegistry
 from unittest.mock import Mock
 
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.registry import MultiModelRegistry
-from mlserver.repository import (
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.repository import (
     ModelRepository,
     SchemalessModelRepository,
     DEFAULT_MODEL_SETTINGS_FILENAME,
 )
-from mlserver.parallel import InferencePoolRegistry
-from mlserver.utils import install_uvloop_event_loop
-from mlserver.logging import configure_logger
-from mlserver.env import Environment
-from mlserver.metrics.registry import MetricsRegistry, REGISTRY as METRICS_REGISTRY
-from mlserver import types, Settings, ModelSettings, MLServer
-from mlserver.settings import ModelParameters
-from mlserver.model import MLModel
+from kserve_predictive_server.parallel import InferencePoolRegistry
+from kserve_predictive_server.utils import install_uvloop_event_loop
+from kserve_predictive_server.logging import configure_logger
+from kserve_predictive_server.env import Environment
+from kserve_predictive_server.metrics.registry import (
+    MetricsRegistry,
+    REGISTRY as METRICS_REGISTRY,
+)
+from kserve_predictive_server import (
+    types,
+    Settings,
+    ModelSettings,
+    KServePredictiveServer,
+)
+from kserve_predictive_server.settings import ModelParameters
+from kserve_predictive_server.model import MLModel
 
 from .metrics.utils import unregister_metrics
 from .fixtures import TextModel, TextStreamModel, ErrorModel, SimpleModel
@@ -423,10 +448,10 @@ def repository_index_response(sum_model_settings) -> types.RepositoryIndexRespon
 
 
 @pytest.fixture
-def _mlserver_settings(settings: Settings, tmp_path: str):
+def _kserve_predictive_server_settings(settings: Settings, tmp_path: str):
     """
     This is an indirect fixture used to tweak the standard settings ONLY when
-    the `mlserver` fixture is used.
+    the `kserve_predictive_server` fixture is used.
     You shouldn't need to use this fixture directly.
     """
     http_port, grpc_port, metrics_port = get_available_ports(3)
@@ -439,12 +464,12 @@ def _mlserver_settings(settings: Settings, tmp_path: str):
 
 
 @pytest.fixture
-async def mlserver(
-    _mlserver_settings: Settings,
+async def kserve_predictive_server(
+    _kserve_predictive_server_settings: Settings,
     sum_model_settings: ModelSettings,
     prometheus_registry: CollectorRegistry,
 ):
-    server = MLServer(_mlserver_settings)
+    server = KServePredictiveServer(_kserve_predictive_server_settings)
 
     # Start server without blocking, and cancel afterwards
     server_task = asyncio.create_task(server.start())
@@ -457,13 +482,15 @@ async def mlserver(
     await server.stop()
     await server_task
 
-    pattern = os.path.join(_mlserver_settings.metrics_dir, "*.db")
+    pattern = os.path.join(_kserve_predictive_server_settings.metrics_dir, "*.db")
     prom_files = glob.glob(pattern)
     assert not prom_files
 
 
 @pytest.fixture
-async def rest_client(mlserver: MLServer, settings: Settings):
+async def rest_client(
+    kserve_predictive_server: KServePredictiveServer, settings: Settings
+):
     http_server = f"{settings.host}:{settings.http_port}"
     client = RESTClient(http_server)
 

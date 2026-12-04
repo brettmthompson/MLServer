@@ -1,3 +1,19 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # ADR-0005: Runtime Security — DEVELOPMENT and PRODUCTION Modes
 
 ## Status
@@ -6,10 +22,10 @@ Accepted
 
 ## Context
 
-MLServer supports loading arbitrary Python classes as model runtimes via the
+KServe Predictive Server supports loading arbitrary Python classes as model runtimes via the
 `implementation` field in `model-settings.json`.  In development this
 flexibility is valuable, but in production deployments (e.g., inside
-container images served by KServe/RHOAI) it presents security risks:
+container images served by KServe) it presents security risks:
 
 - **Arbitrary code execution** — a malicious `model-settings.json` could
   point `implementation` at any importable Python class.
@@ -23,7 +39,7 @@ container images served by KServe/RHOAI) it presents security risks:
 ## Decision
 
 Implement a dual-mode security model controlled by the presence of a trusted
-runtimes allowlist file at `/etc/mlserver/trusted-runtimes.json`:
+runtimes allowlist file at `/etc/kserve_predictive_server/trusted-runtimes.json`:
 
 ### DEVELOPMENT Mode (file absent)
 

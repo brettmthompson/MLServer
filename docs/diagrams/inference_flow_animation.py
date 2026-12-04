@@ -1,7 +1,21 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """
-MLServer Inference Request Flow — Animated Architecture Diagram.
+KServe Predictive Server Inference Request Flow — Animated Architecture Diagram.
 
-Animates the step-by-step path of an inference request through MLServer:
+Animates the step-by-step path of an inference request through KServe Predictive Server:
 Client → REST/gRPC → DataPlane → Registry → Model → Response
 
 Generated with Manim Community Edition (MIT license).
@@ -68,14 +82,14 @@ def flow_dot(start, end, color=DATA_DOT):
 
 
 class InferenceRequestFlow(Scene):
-    """Animated inference request flow through MLServer components."""
+    """Animated inference request flow through KServe Predictive Server components."""
 
     def construct(self):
         self.camera.background_color = BG_COLOR
 
         # ── Title ───────────────────────────────────────────────────
         title = Text(
-            "MLServer — Inference Request Flow",
+            "KServe Predictive Server — Inference Request Flow",
             font_size=28,
             color=WHITE,
             font="Monospace",

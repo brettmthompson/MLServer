@@ -1,20 +1,36 @@
-# MLServer Security Model
+<!--
+Copyright 2026 The KServe Authors.
 
-> This document describes MLServer's runtime security architecture, threat
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# KServe Predictive Server Security Model
+
+> This document describes KServe Predictive Server's runtime security architecture, threat
 > model, and the controls that protect production deployments.
 
 ---
 
 ## Overview
 
-MLServer implements a dual-mode security model that balances development
+KServe Predictive Server implements a dual-mode security model that balances development
 flexibility with production hardening. The mode is determined by the
 presence of a trusted runtimes allowlist file.
 
 | Mode | Trigger | Behaviour |
 |------|---------|-----------|
-| **DEVELOPMENT** | `/etc/mlserver/trusted-runtimes.json` does **not** exist | All valid import paths accepted; dynamic loading enabled |
-| **PRODUCTION** | `/etc/mlserver/trusted-runtimes.json` **exists** | Only allowlisted import paths accepted; dynamic loading disabled |
+| **DEVELOPMENT** | `/etc/kserve_predictive_server/trusted-runtimes.json` does **not** exist | All valid import paths accepted; dynamic loading enabled |
+| **PRODUCTION** | `/etc/kserve_predictive_server/trusted-runtimes.json` **exists** | Only allowlisted import paths accepted; dynamic loading disabled |
 
 ## Threat Model
 
@@ -32,9 +48,9 @@ presence of a trusted runtimes allowlist file.
 
 - Network-level security (TLS termination, mTLS) — handled by the
   deployment platform (e.g., Kubernetes Ingress, Istio).
-- Authentication and authorisation — not built into MLServer; handled by
+- Authentication and authorisation — not built into KServe Predictive Server; handled by
   sidecar proxies or API gateways.
-- Model artifact integrity — MLServer does not verify checksums or
+- Model artifact integrity — KServe Predictive Server does not verify checksums or
   signatures of model files.
 
 ## Trusted Runtimes Allowlist
@@ -43,10 +59,10 @@ presence of a trusted runtimes allowlist file.
 
 ```json
 [
-  "mlserver_sklearn.SKLearnModel",
-  "mlserver_xgboost.XGBoostModel",
-  "mlserver_lightgbm.LightGBMModel",
-  "mlserver_onnx.OnnxModel"
+  "kserve_predictive_server_sklearn.SKLearnModel",
+  "kserve_predictive_server_xgboost.XGBoostModel",
+  "kserve_predictive_server_lightgbm.LightGBMModel",
+  "kserve_predictive_server_onnx.OnnxModel"
 ]
 ```
 
@@ -60,7 +76,7 @@ The file is a JSON array of canonical Python import paths. Each entry must:
 
 ### File Location
 
-The allowlist file must be at `/etc/mlserver/trusted-runtimes.json`. This
+The allowlist file must be at `/etc/kserve_predictive_server/trusted-runtimes.json`. This
 path is a constant (`TRUSTED_RUNTIMES_ARTIFACT_PATH` in `settings.py`) and
 is not configurable at runtime — it must be baked into the container image.
 
@@ -87,7 +103,7 @@ every access. This prevents bypasses through programmatic mutation of the
 
 ### Layer 3: Server Startup
 
-`MLServer.start()` calls `log_runtime_security_mode()` before starting any
+`KServe Predictive Server.start()` calls `log_runtime_security_mode()` before starting any
 transport servers. If the allowlist file exists but is malformed, startup is
 **aborted** with a `RuntimeError` — no endpoints become accessible.
 
@@ -110,8 +126,8 @@ them without crashing the server. Invalid models are skipped, not loaded.
 ## Import Path Canonicalization
 
 Built-in runtime plugins have two valid import paths — a verbose form
-(e.g., `mlserver_sklearn.sklearn.SKLearnModel`) and a canonical short form
-(e.g., `mlserver_sklearn.SKLearnModel`). The
+(e.g., `kserve_predictive_server_sklearn.sklearn.SKLearnModel`) and a canonical short form
+(e.g., `kserve_predictive_server_sklearn.SKLearnModel`). The
 `canonicalize_runtime_import_path()` function maps verbose forms to their
 canonical equivalents before any validation occurs.
 
@@ -122,7 +138,7 @@ The set of recognised aliases is defined in
 
 1. Build the container image with all required runtime packages
    pre-installed.
-2. Create `/etc/mlserver/trusted-runtimes.json` listing only the runtime
+2. Create `/etc/kserve_predictive_server/trusted-runtimes.json` listing only the runtime
    import paths that should be loadable.
 3. Do **not** set `environment_tarball` or `environment_path` in any
    `model-settings.json`.

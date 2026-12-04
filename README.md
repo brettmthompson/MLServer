@@ -1,29 +1,52 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 <p align="center">
-  <img src="./docs/assets/mlserver-logo.png" alt="MLServer" width="400" />
+  <img src="./docs/assets/kserve-logo.png" alt="KServe Predictive Server" width="400" />
 </p>
 
 <p align="center">
   <strong>An open source inference server for your machine learning models.</strong>
 </p>
 
+KServe Predictive Server is a KServe-maintained fork derived from Seldon
+Technologies Ltd.'s MLServer `release/1.7.x` source. It is independently
+maintained and is not an official Seldon product or endorsement.
+
 <p align="center">
-  <a href="https://pypi.org/project/mlserver"><img alt="PyPI" src="https://img.shields.io/pypi/v/mlserver?color=blue&label=PyPI"></a>
-  <a href="https://pypi.org/project/mlserver"><img alt="Python" src="https://img.shields.io/pypi/pyversions/mlserver?color=green"></a>
-  <a href="https://github.com/opendatahub-io/MLServer/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/opendatahub-io/MLServer?color=orange"></a>
-  <a href="https://github.com/opendatahub-io/MLServer/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/opendatahub-io/MLServer/tests.yml?label=tests"></a>
-  <a href="https://github.com/opendatahub-io/MLServer/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/opendatahub-io/MLServer?style=social"></a>
+  <a href="https://pypi.org/project/kserve-predictive-server"><img alt="PyPI" src="https://img.shields.io/pypi/v/kserve-predictive-server?color=blue&label=PyPI"></a>
+  <a href="https://pypi.org/project/kserve-predictive-server"><img alt="Python" src="https://img.shields.io/pypi/pyversions/kserve-predictive-server?color=green"></a>
+  <a href="https://github.com/kserve/predictive-server/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/kserve/predictive-server?color=orange"></a>
+  <a href="https://github.com/kserve/predictive-server/actions/workflows/tests.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/kserve/predictive-server/tests.yml?label=tests"></a>
+  <a href="https://github.com/kserve/predictive-server/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/kserve/predictive-server?style=social"></a>
 </p>
 
 ---
 
 ## Table of Contents
 
-- [Why MLServer?](#why-mlserver)
+- [Why KServe Predictive Server?](#why-kserve-predictive-server)
 - [Quick Start](#quick-start)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Inference Runtimes](#inference-runtimes)
-- [How MLServer Compares](#how-mlserver-compares)
+- [How KServe Predictive Server Compares](#how-kserve-predictive-server-compares)
 - [Examples](#examples)
 - [Engineering Documentation](#engineering-documentation)
 - [Contributing & Community](#contributing--community)
@@ -32,7 +55,7 @@
 
 ---
 
-## Why MLServer?
+## Why KServe Predictive Server?
 
 You've trained a model. Now what?
 
@@ -41,7 +64,7 @@ observable, and secure is harder than it should be. Most teams end up writing
 custom Flask or FastAPI wrappers, re-inventing health checks, batching, metrics,
 and multi-model routing from scratch every time.
 
-**MLServer gives you all of that out of the box**, with a standardised wire
+**KServe Predictive Server gives you all of that out of the box**, with a standardised wire
 format that works across frameworks:
 
 - **One server, many models** — serve scikit-learn, XGBoost, ONNX,
@@ -51,7 +74,7 @@ format that works across frameworks:
   adaptive batching, and parallel workers are built in, not bolted on.
 - **Standards-based** — implements the
   [V2 Inference Protocol](https://kserve.github.io/website/docs/concepts/architecture/data-plane/v2-protocol)
-  over both REST and gRPC, so your clients work with MLServer, NVIDIA Triton,
+  over both REST and gRPC, so your clients work with KServe Predictive Server, NVIDIA Triton,
   TorchServe, or any other V2-compliant server without code changes.
 - **Kubernetes native** — the core Python runtime behind
   [KServe](https://kserve.github.io/website/) InferenceServices, with
@@ -65,7 +88,7 @@ format that works across frameworks:
 ### 1. Install
 
 ```bash
-pip install mlserver mlserver-sklearn
+pip install kserve-predictive-server kserve-predictive-server-sklearn
 ```
 
 ### 2. Train and save a model
@@ -86,7 +109,7 @@ joblib.dump(model, "model.joblib")
 ```json
 {
   "name": "iris",
-  "implementation": "mlserver_sklearn.SKLearnModel",
+  "implementation": "kserve_predictive_server_sklearn.SKLearnModel",
   "parameters": {
     "uri": "./model.joblib",
     "version": "v1"
@@ -99,7 +122,7 @@ Save this as `model-settings.json` in the same directory.
 ### 4. Start serving
 
 ```bash
-mlserver start .
+kserve-predictive-server start .
 ```
 
 ### 5. Make a prediction
@@ -163,7 +186,7 @@ graph TB
         Prometheus["Prometheus"]
     end
 
-    subgraph "MLServer"
+    subgraph "KServe Predictive Server"
         REST["REST Server :8080"]
         GRPC["gRPC Server :8081"]
         Metrics["Metrics Server :8082"]
@@ -194,21 +217,21 @@ sequence flows, and design decisions, see the
 
 ## Inference Runtimes
 
-Inference runtimes are the backend glue between MLServer and your ML framework.
+Inference runtimes are the backend glue between KServe Predictive Server and your ML framework.
 You can [write custom runtimes](./docs/runtimes/custom.md) by subclassing
 `MLModel`.
 
 ### Shipped Runtimes (included in production images)
 
-These runtimes are installed in the ODH midstream container images and
-covered by the default trusted runtimes allowlist:
+These runtimes are installed in the default container images and covered by
+the trusted runtimes allowlist:
 
 | Framework | Package | Image | Documentation |
 |-----------|---------|-------|---------------|
-| Scikit-Learn | `mlserver-sklearn` | CPU | [Docs](./runtimes/sklearn) |
-| XGBoost | `mlserver-xgboost` | CPU | [Docs](./runtimes/xgboost) |
-| LightGBM | `mlserver-lightgbm` | CPU | [Docs](./runtimes/lightgbm) |
-| ONNX Runtime | `mlserver-onnx` | CPU + CUDA | [Docs](./runtimes/onnx) |
+| Scikit-Learn | `kserve-predictive-server-sklearn` | CPU | [Docs](./runtimes/sklearn) |
+| XGBoost | `kserve-predictive-server-xgboost` | CPU | [Docs](./runtimes/xgboost) |
+| LightGBM | `kserve-predictive-server-lightgbm` | CPU | [Docs](./runtimes/lightgbm) |
+| ONNX Runtime | `kserve-predictive-server-onnx` | CPU + CUDA | [Docs](./runtimes/onnx) |
 
 ### Supported Python Versions
 
@@ -221,9 +244,9 @@ Python 3.10 and earlier are no longer supported. Python 3.13 is not yet tested.
 
 ---
 
-## How MLServer Compares
+## How KServe Predictive Server Compares
 
-| Capability | MLServer | NVIDIA Triton | TorchServe | BentoML |
+| Capability | KServe Predictive Server | NVIDIA Triton | TorchServe | BentoML |
 |-----------|----------|---------------|------------|---------|
 | V2 Inference Protocol | REST + gRPC | REST + gRPC | REST + gRPC | REST (custom) |
 | Multi-model serving | Built-in | Built-in | Limited | Built-in |
@@ -235,16 +258,16 @@ Python 3.10 and earlier are no longer supported. Python 3.13 is not yet tested.
 | Runtime security modes | Built-in allowlist | Model control | Not built-in | Not built-in |
 | Language | Python | C++ / Python | Java / Python | Python |
 
-MLServer is purpose-built for **Python ML frameworks** with a focus on
+KServe Predictive Server is purpose-built for **Python ML frameworks** with a focus on
 standards compliance, security, and Kubernetes-native deployment. If your
-workload is Python models served on Kubernetes via KServe, MLServer is the
+workload is Python models served on Kubernetes via KServe, KServe Predictive Server is the
 natural fit.
 
 ---
 
 ## Examples
 
-To see MLServer in action, check out the [full list of examples](./docs/examples/index.md):
+To see KServe Predictive Server in action, check out the [full list of examples](./docs/examples/index.md):
 
 | Example | Framework |
 |---------|-----------|
@@ -279,9 +302,9 @@ runtime, or improving documentation, here's how to get involved:
 
 - **[Contributing Guide](./CONTRIBUTING.md)** — development setup, code style,
   commit conventions, and PR process
-- **[Good first issues](https://github.com/opendatahub-io/MLServer/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)** —
+- **[Good first issues](https://github.com/kserve/predictive-server/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22)** —
   curated issues for new contributors
-- **[Open issues](https://github.com/opendatahub-io/MLServer/issues)** —
+- **[Open issues](https://github.com/kserve/predictive-server/issues)** —
   report bugs or request features
 
 ### Runtime Security Maintainer Note
@@ -289,12 +312,12 @@ runtime, or improving documentation, here's how to get involved:
 If you add a new core runtime shipped by this repository:
 
 1. Add the runtime import path to `ALLOWED_MODEL_IMPLEMENTATIONS` in
-   `mlserver/settings.py`.
+   `kserve_predictive_server/settings.py`.
 2. Add or update tests validating allowlist behavior.
 3. Keep runtime docs/examples aligned with the implementation import path.
 
 For third-party custom runtimes, use the image-scoped workflow with
-`mlserver build` instead of extending the global allowlist. See the
+`kserve-predictive-server build` instead of extending the global allowlist. See the
 [Security Guide](./docs/engineering/security.md) for details.
 
 ---
@@ -303,7 +326,7 @@ For third-party custom runtimes, use the image-scoped workflow with
 
 ### Versioning
 
-Both the main `mlserver` package and the [inference runtimes](./docs/runtimes/index.md)
+Both the main `kserve_predictive_server` package and the [inference runtimes](./docs/runtimes/index.md)
 follow the same versioning schema. To bump the version across all packages:
 
 ```bash
@@ -327,7 +350,7 @@ development environment setup.
 
 ## License
 
-MLServer is licensed under the
+KServe Predictive Server is licensed under the
 [Apache License, Version 2.0](./LICENSE).
 
 

@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Normal graph-setting load wiring, with every ORT session/device call mocked."""
 
 import gc
@@ -8,13 +22,18 @@ import weakref
 import numpy as np
 import pytest
 
-from mlserver.errors import InferenceError, ModelLoadError
-from mlserver.settings import ModelParameters, ModelSettings
-from mlserver.types import InferenceRequest, MetadataTensor, RequestInput, RequestOutput
-from mlserver_onnx import OnnxModel
-from mlserver_onnx import cuda
-from mlserver_onnx import onnx as runtime
-from mlserver_onnx.settings import OnnxSettings, get_onnx_settings
+from kserve_predictive_server.errors import InferenceError, ModelLoadError
+from kserve_predictive_server.settings import ModelParameters, ModelSettings
+from kserve_predictive_server.types import (
+    InferenceRequest,
+    MetadataTensor,
+    RequestInput,
+    RequestOutput,
+)
+from kserve_predictive_server_onnx import OnnxModel
+from kserve_predictive_server_onnx import cuda
+from kserve_predictive_server_onnx import onnx as runtime
+from kserve_predictive_server_onnx.settings import OnnxSettings, get_onnx_settings
 
 
 def settings(extra: dict) -> ModelSettings:
@@ -109,8 +128,10 @@ def loading(monkeypatch):
 
 
 def test_graph_setting_defaults_off(monkeypatch):
-    monkeypatch.delenv("MLSERVER_MODEL_ONNX_CUDA_GRAPH", raising=False)
-    monkeypatch.delenv("MLSERVER_MODEL_ONNX_CUDA_BLOCKING_SYNC", raising=False)
+    monkeypatch.delenv("KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_GRAPH", raising=False)
+    monkeypatch.delenv(
+        "KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_BLOCKING_SYNC", raising=False
+    )
     assert OnnxSettings().cuda_graph is False
     assert OnnxSettings().cuda_blocking_sync is False
     assert get_onnx_settings(settings({})).cuda_graph is False
@@ -119,7 +140,7 @@ def test_graph_setting_defaults_off(monkeypatch):
 
 @pytest.mark.parametrize("file_value", [None, False, True])
 def test_graph_setting_env_and_file_precedence(monkeypatch, file_value):
-    monkeypatch.setenv("MLSERVER_MODEL_ONNX_CUDA_GRAPH", "true")
+    monkeypatch.setenv("KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_GRAPH", "true")
     extra = {} if file_value is None else {"cuda_graph": file_value}
     assert get_onnx_settings(settings(extra)).cuda_graph is (
         True if file_value is None else file_value
@@ -198,7 +219,9 @@ async def test_explicit_graph_conflict_fails_before_cuda_setup(
     if source == "model":
         extra["cuda_graph"] = policy
     else:
-        monkeypatch.setenv("MLSERVER_MODEL_ONNX_CUDA_GRAPH", str(policy))
+        monkeypatch.setenv(
+            "KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_GRAPH", str(policy)
+        )
     with pytest.raises(ModelLoadError, match="conflicting CUDA enable_cuda_graph"):
         await OnnxModel(settings(extra)).load()
     wait_policy.configure.assert_not_called()
@@ -361,7 +384,7 @@ def wait_policy(loading, monkeypatch):
 
 @pytest.mark.parametrize("file_value", [None, False, True])
 def test_blocking_setting_env_and_file_precedence(monkeypatch, file_value):
-    monkeypatch.setenv("MLSERVER_MODEL_ONNX_CUDA_BLOCKING_SYNC", "true")
+    monkeypatch.setenv("KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_BLOCKING_SYNC", "true")
     extra = {} if file_value is None else {"cuda_blocking_sync": file_value}
     assert get_onnx_settings(settings(extra)).cuda_blocking_sync is (
         True if file_value is None else file_value

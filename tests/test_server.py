@@ -1,13 +1,27 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 
 import pytest
 
-from mlserver import MLServer
-from mlserver.settings import Settings
+from kserve_predictive_server import KServePredictiveServer
+from kserve_predictive_server.settings import Settings
 
 
 async def test_server_start_is_single_flight(mocker, prometheus_registry):
-    server = MLServer(Settings())
+    server = KServePredictiveServer(Settings())
     transports_started = asyncio.Event()
     transports_released = asyncio.Event()
     started_count = 0
@@ -54,7 +68,7 @@ async def test_server_start_is_single_flight(mocker, prometheus_registry):
 
 
 async def test_start_returns_while_shutdown_is_in_progress(mocker, prometheus_registry):
-    server = MLServer(Settings())
+    server = KServePredictiveServer(Settings())
     original_stop_resources = server._stop_resources
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()
@@ -81,7 +95,7 @@ async def test_start_returns_while_shutdown_is_in_progress(mocker, prometheus_re
 async def test_stop_cancels_server_tasks_when_resource_cleanup_fails(
     mocker, prometheus_registry
 ):
-    server = MLServer(Settings())
+    server = KServePredictiveServer(Settings())
     original_stop_resources = server._stop_resources
     task_started = asyncio.Event()
 
@@ -109,7 +123,7 @@ async def test_stop_cancels_server_tasks_when_resource_cleanup_fails(
 
 
 async def test_stop_cancels_startup_model_tasks(mocker, prometheus_registry):
-    server = MLServer(Settings())
+    server = KServePredictiveServer(Settings())
     original_stop_resources = server._stop_resources
     task_started = asyncio.Event()
 
@@ -133,9 +147,9 @@ async def test_stop_cancels_startup_model_tasks(mocker, prometheus_registry):
 
 
 async def test_start_validation_failure_resets_live(mocker, prometheus_registry):
-    server = MLServer(Settings())
+    server = KServePredictiveServer(Settings())
     mocker.patch(
-        "mlserver.server.log_runtime_security_mode",
+        "kserve_predictive_server.server.log_runtime_security_mode",
         side_effect=RuntimeError("invalid trusted runtimes"),
     )
 
@@ -151,7 +165,9 @@ async def test_start_validation_failure_resets_live(mocker, prometheus_registry)
 
 async def test_server_propagates_model_operation_timeout(prometheus_registry):
     model_operation_timeout = 37
-    server = MLServer(Settings(model_operation_timeout=model_operation_timeout))
+    server = KServePredictiveServer(
+        Settings(model_operation_timeout=model_operation_timeout)
+    )
 
     try:
         assert (
@@ -168,7 +184,7 @@ async def test_server_propagates_model_operation_timeout(prometheus_registry):
 async def test_repeated_stop_does_not_start_duplicate_cleanup(
     mocker, prometheus_registry
 ):
-    server = MLServer(Settings())
+    server = KServePredictiveServer(Settings())
     original_stop_resources = server._stop_resources
     cleanup_started = asyncio.Event()
     release_cleanup = asyncio.Event()

@@ -1,0 +1,9 @@
+KServe Predictive Server
+
+This project is a modified and renamed derivative of MLServer, originally
+developed by Seldon Technologies Ltd. The KServe Authors have modified and
+renamed the project as KServe Predictive Server.
+
+Original Seldon Technologies Ltd. copyright and attribution notices are
+retained where applicable. This notice is provided for attribution and does
+not modify the Apache License, Version 2.0.

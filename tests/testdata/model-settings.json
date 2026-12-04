@@ -7,7 +7,7 @@
   "max_batch_time": 0.4,
 
   "versions": ["sum-model/v1.2.3"],
-  "platform": "mlserver",
+  "platform": "kserve-predictive-server",
   "inputs": [
     {
       "datatype": "FP32",

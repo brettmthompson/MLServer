@@ -1,8 +1,25 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import numpy as np
 
-from mlserver.types import RequestInput, ResponseOutput, TensorData
-from mlserver.raw import (
+from kserve_predictive_server.types import RequestInput, ResponseOutput, TensorData
+from kserve_predictive_server.raw import (
     _pack_bytes,
     _pack_tensor,
     _unpack_bytes,
@@ -10,7 +27,7 @@ from mlserver.raw import (
     extract_raw,
     inject_raw,
 )
-from mlserver.codecs.numpy import NumpyCodec
+from kserve_predictive_server.codecs.numpy import NumpyCodec
 
 
 def test_unpack_bytes():

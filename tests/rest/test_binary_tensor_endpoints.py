@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Endpoint-level tests for the binary tensor extension.
 
 Exercises the full HTTP application with ``rest_binary_tensor``
@@ -15,11 +29,11 @@ import numpy as np
 import orjson
 import pytest
 
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.model import MLModel
-from mlserver.parallel.model import ParallelModel
-from mlserver.rest.app import create_app
-from mlserver.types import (
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.rest.app import create_app
+from kserve_predictive_server.types import (
     InferenceResponse,
     Parameters,
     ResponseOutput,
@@ -445,7 +459,7 @@ class TestRouteComposition:
 
     async def test_worker_json_path_preserved_for_json_bodies(self, binary_app, mocker):
         """With both settings on, JSON bodies keep the worker JSON path."""
-        from mlserver.rest.worker import RawEndpoints
+        from kserve_predictive_server.rest.worker import RawEndpoints
 
         spy = mocker.spy(RawEndpoints, "infer")
         app = binary_app(worker_json=True)
@@ -500,7 +514,7 @@ class TestRouteComposition:
 
     async def test_worker_json_plain_requests_still_delegate(self, binary_app, mocker):
         """Requests without binary markers keep the worker JSON path."""
-        from mlserver.rest.worker import RawEndpoints
+        from kserve_predictive_server.rest.worker import RawEndpoints
 
         spy = mocker.spy(RawEndpoints, "infer")
         app = binary_app(worker_json=True)
@@ -514,7 +528,7 @@ class TestRouteComposition:
     async def test_binary_frames_take_binary_path_with_worker_json(
         self, binary_app, mocker
     ):
-        from mlserver.rest.worker import RawEndpoints
+        from kserve_predictive_server.rest.worker import RawEndpoints
 
         spy = mocker.spy(RawEndpoints, "infer")
         app = binary_app(worker_json=True)
@@ -533,7 +547,7 @@ class TestBatchingCompatibility:
         self, data_plane: DataPlane, sum_model: MLModel
     ):
         """A batched model must never see ndarray-backed inputs."""
-        from mlserver.types import InferenceRequest, RequestInput
+        from kserve_predictive_server.types import InferenceRequest, RequestInput
 
         tensor = np.arange(4, dtype="<f4").reshape(2, 2)
         payload = InferenceRequest(
@@ -562,7 +576,7 @@ class TestBatchingCompatibility:
         self, data_plane: DataPlane, sum_model: MLModel
     ):
         """Without batching, the compact representation is preserved."""
-        from mlserver.types import InferenceRequest, RequestInput
+        from kserve_predictive_server.types import InferenceRequest, RequestInput
 
         tensor = np.arange(4, dtype="<f4")
         payload = InferenceRequest(

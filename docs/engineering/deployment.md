@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Deployment Guide
 
-This document covers how to deploy MLServer in different environments, from local development to production Kubernetes clusters.
+This document covers how to deploy KServe Predictive Server in different environments, from local development to production Kubernetes clusters.
 
 ![Deployment Topology](../diagrams/deployment_topology_animated.gif)
 
@@ -8,22 +24,29 @@ This document covers how to deploy MLServer in different environments, from loca
 
 ## Container Images
 
-MLServer ships as a set of OCI container images built via Konflux CI pipelines.
+KServe Predictive Server ships as CPU and CUDA OCI container images built from the Dockerfiles
+in this repository.
 
 ### Image Variants
 
 | Variant | Base | GPU Support | Use Case |
 |---------|------|-------------|----------|
-| `mlserver` | UBI 9 (Python 3.11) | No | CPU-only inference |
-| `mlserver-cuda` | UBI 9 + CUDA toolkit | NVIDIA | GPU-accelerated inference |
+| `kserve_predictive_server` | UBI 9 (Python 3.11) | No | CPU-only inference |
+| `kserve-predictive-server-cuda` | UBI 9 + CUDA toolkit | NVIDIA | GPU-accelerated inference |
 
-Images are published to the Red Hat Quay registry. The CPU image includes four
-shipped runtimes (sklearn, xgboost, lightgbm, onnx) while the CUDA image
-includes only onnx.
+The CPU image includes four shipped runtimes (sklearn, xgboost, lightgbm,
+onnx), while the CUDA image includes only onnx.
+
+The `-slim` image is a custom-image and development base. It contains the
+core server and build helpers, but no shipped runtimes or trusted-runtime
+allowlist. It can run the server for development and testing, but should not
+be deployed directly as a production image. Use the default production image,
+or build a derived image with an explicit trusted-runtime allowlist, for
+production deployments.
 
 ### Runtime Security Modes
 
-Production images include a `/etc/mlserver/trusted-runtimes.json` allowlist that restricts which model implementations can be loaded:
+Production images include a `/etc/kserve_predictive_server/trusted-runtimes.json` allowlist that restricts which model implementations can be loaded:
 
 | Mode | Trigger | Behavior |
 |------|---------|----------|
@@ -43,23 +66,23 @@ See [security.md](security.md) for the full security model.
 poetry install --with dev
 
 # Start with default settings
-mlserver start .
+kserve-predictive-server start .
 
 # Start with custom settings
-mlserver start /path/to/model/repository
+kserve-predictive-server start /path/to/model/repository
 ```
 
 ### Running with Docker
 
 ```bash
 # Build local image
-docker build -t mlserver:dev .
+docker build -t kserve_predictive_server:dev .
 
 # Run with model repository mounted
 docker run -p 8080:8080 -p 8081:8081 -p 8082:8082 \
   -v /path/to/models:/mnt/models \
-  -e MLSERVER_MODEL_REPOSITORY_ROOT=/mnt/models \
-  mlserver:dev
+  -e KSERVE_PREDICTIVE_SERVER_MODEL_REPOSITORY_ROOT=/mnt/models \
+  kserve_predictive_server:dev
 ```
 
 ---
@@ -72,13 +95,13 @@ docker run -p 8080:8080 -p 8081:8081 -p 8082:8082 \
 apiVersion: v1
 kind: Pod
 metadata:
-  name: mlserver
+  name: kserve_predictive_server
   labels:
-    app: mlserver
+    app: kserve_predictive_server
 spec:
   containers:
-    - name: mlserver
-      image: quay.io/opendatahub/mlserver:latest
+    - name: kserve_predictive_server
+      image: kserve/predictive-server:latest
       ports:
         - containerPort: 8080
           name: http
@@ -87,9 +110,9 @@ spec:
         - containerPort: 8082
           name: metrics
       env:
-        - name: MLSERVER_MODEL_REPOSITORY_ROOT
+        - name: KSERVE_PREDICTIVE_SERVER_MODEL_REPOSITORY_ROOT
           value: /mnt/models
-        - name: MLSERVER_PARALLEL_WORKERS
+        - name: KSERVE_PREDICTIVE_SERVER_PARALLEL_WORKERS
           value: "2"
       volumeMounts:
         - name: model-store
@@ -125,10 +148,10 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: mlserver
+  name: kserve_predictive_server
 spec:
   selector:
-    app: mlserver
+    app: kserve_predictive_server
   ports:
     - name: http
       port: 8080
@@ -143,7 +166,7 @@ spec:
 
 ### KServe InferenceService
 
-MLServer serves as a runtime within KServe's `ServingRuntime` framework:
+KServe Predictive Server serves as a runtime within KServe's `ServingRuntime` framework:
 
 ```yaml
 apiVersion: serving.kserve.io/v1beta1
@@ -155,7 +178,7 @@ spec:
     model:
       modelFormat:
         name: sklearn
-      runtime: mlserver
+      runtime: kserve_predictive_server
       storageUri: s3://models/iris
       resources:
         requests:
@@ -167,7 +190,7 @@ spec:
 
 ## Health Checks
 
-MLServer exposes V2-compliant health endpoints through the default configuration for orchestrator integration:
+KServe Predictive Server exposes V2-compliant health endpoints through the default configuration for orchestrator integration:
 
 | Endpoint | Protocol | Purpose | Kubernetes Probe |
 |----------|----------|---------|------------------|
@@ -178,7 +201,7 @@ MLServer exposes V2-compliant health endpoints through the default configuration
 
 ### Readiness Behavior
 
-The readiness check answers one question: should traffic be routed to this server? MLServer keeps serving requests whatever the answer is. It is the orchestrator, for example a Kubernetes Service, that acts on it. Two settings control the result:
+The readiness check answers one question: should traffic be routed to this server? KServe Predictive Server keeps serving requests whatever the answer is. It is the orchestrator, for example a Kubernetes Service, that acts on it. Two settings control the result:
 
 | State | Readiness |
 |-------|-----------|
@@ -188,7 +211,7 @@ The readiness check answers one question: should traffic be routed to this serve
 | Models in the registry, `strict_readiness: true` (default) | ready only if every registered model can serve inference |
 | Models in the registry, `strict_readiness: false` | ready; model readiness is ignored |
 
-Both settings can be set with the `MLSERVER_STRICT_READINESS` and `MLSERVER_EMPTY_REGISTRY_READINESS` environment variables, or in `settings.json`.
+Both settings can be set with the `KSERVE_PREDICTIVE_SERVER_STRICT_READINESS` and `KSERVE_PREDICTIVE_SERVER_EMPTY_REGISTRY_READINESS` environment variables, or in `settings.json`.
 
 #### Strict mode (default)
 
@@ -200,16 +223,16 @@ Both settings can be set with the `MLSERVER_STRICT_READINESS` and `MLSERVER_EMPT
 
 #### Empty registry
 
-The V2 protocol states the server ready API "indicates if all the models are ready for inferencing". It does not say whether that holds when no models are loaded. Either answer is useful in practice. A server may legitimately have no models, for example because models are loaded into it later, and it has to be ready to receive those requests. A deployment that expects its models to be present may instead want an empty server reported as not ready. MLServer therefore extends the protocol with the `empty_registry_readiness` setting, which defaults to ready.
+The V2 protocol states the server ready API "indicates if all the models are ready for inferencing". It does not say whether that holds when no models are loaded. Either answer is useful in practice. A server may legitimately have no models, for example because models are loaded into it later, and it has to be ready to receive those requests. A deployment that expects its models to be present may instead want an empty server reported as not ready. KServe Predictive Server therefore extends the protocol with the `empty_registry_readiness` setting, which defaults to ready.
 
-The registry is empty when `load_models_at_startup` is `false`, when the model repository contains no models MLServer can read, or after all models have been unloaded.
+The registry is empty when `load_models_at_startup` is `false`, when the model repository contains no models KServe Predictive Server can read, or after all models have been unloaded.
 
 - **`empty_registry_readiness: true`** (default) — Ready. Models can be loaded into the server through the model repository API.
 - **`empty_registry_readiness: false`** — Not ready. Use this to require that models are present, for example when they are expected to be loaded at startup. While the registry is empty, an orchestrator stops routing traffic to the server, so models cannot be loaded into it through that route. Keep the default if you load models dynamically into an empty server.
 
 `empty_registry_readiness` applies in both strict and lenient modes after startup completes.
 
-If `empty_registry_readiness` is `false` and no models were loaded once startup completes, MLServer logs a warning, whether because `load_models_at_startup` is `false` or because none were found. It does not log again if all models are unloaded later.
+If `empty_registry_readiness` is `false` and no models were loaded once startup completes, KServe Predictive Server logs a warning, whether because `load_models_at_startup` is `false` or because none were found. It does not log again if all models are unloaded later.
 
 #### Startup
 
@@ -247,7 +270,7 @@ required catalog and availability across ready pods or route by the requested
 model and version.
 A repository load updates only the pod that receives it.
 
-Check the probes on the deployed KServe predictor. The MLServer CPU and CUDA
+Check the probes on the deployed KServe predictor. The KServe Predictive Server CPU and CUDA
 templates observed in the tested OpenShift AI 3.5.3 installation declared
 `multiModel: false` and used `/v2/models/{{.Name}}/ready` for both readiness
 and liveness. Removing that named model can withdraw the replica even while
@@ -269,19 +292,19 @@ settings together. These profiles assume the startup probe supports the
 | Setting | Static catalog loaded at startup | Dynamic catalog starting empty |
 |---|---|---|
 | `CHECK_REPOSITORY_POPULATED` (ServingRuntime startup probe) | `true` | `false` |
-| `MLSERVER_LOAD_MODELS_AT_STARTUP` | `true` | `false` |
-| `MLSERVER_STRICT_READINESS` | `true` | `false` |
-| `MLSERVER_EMPTY_REGISTRY_READINESS` | `false` | `true` |
+| `KSERVE_PREDICTIVE_SERVER_LOAD_MODELS_AT_STARTUP` | `true` | `false` |
+| `KSERVE_PREDICTIVE_SERVER_STRICT_READINESS` | `true` | `false` |
+| `KSERVE_PREDICTIVE_SERVER_EMPTY_REGISTRY_READINESS` | `false` | `true` |
 
 The static profile withdraws the endpoint when the last model is unloaded.
 The dynamic profile keeps an empty endpoint reachable so an authorized client
 can load the first model through the Service. The startup switch controls
-only the filesystem check. MLServer still reports unready until startup finishes.
+only the filesystem check. KServe Predictive Server still reports unready until startup finishes.
 
 Predictor pods of one InferenceService revision are intended to converge on
 the same catalog and configuration. A repository request through the Service
 reaches one ready pod. The platform must reconcile catalog changes on the
-others, including new pods and those returning from withdrawal. MLServer can
+others, including new pods and those returning from withdrawal. KServe Predictive Server can
 report which models its own workers can serve.
 
 The intended access policy reserves catalog changes for model administrators
@@ -319,15 +342,15 @@ Communication between the main process and workers uses multiprocessing queues.
 
 ### Prometheus Integration
 
-MLServer exports Prometheus metrics on the metrics port (default: 8082):
+KServe Predictive Server exports Prometheus metrics on the metrics port (default: 8082):
 
 ```yaml
 # Prometheus scrape config
-- job_name: mlserver
+- job_name: kserve_predictive_server
   scrape_interval: 15s
   metrics_path: /metrics
   static_configs:
-    - targets: ['mlserver:8082']
+    - targets: ['kserve_predictive_server:8082']
 ```
 
 ### Key Metrics
@@ -349,7 +372,7 @@ Enable distributed tracing by setting the tracing server:
 }
 ```
 
-MLServer instruments FastAPI with OpenTelemetry, excluding health-check endpoints from traces.
+KServe Predictive Server instruments FastAPI with OpenTelemetry, excluding health-check endpoints from traces.
 
 ---
 
@@ -359,39 +382,24 @@ All `settings.json` fields can be set via environment variables:
 
 ```bash
 # Server configuration
-MLSERVER_HOST=0.0.0.0
-MLSERVER_HTTP_PORT=8080
-MLSERVER_GRPC_PORT=8081
-MLSERVER_METRICS_PORT=8082
-MLSERVER_DEBUG=false
-MLSERVER_LOG_LEVEL=INFO
-MLSERVER_ACCESS_LOG=true
+KSERVE_PREDICTIVE_SERVER_HOST=0.0.0.0
+KSERVE_PREDICTIVE_SERVER_HTTP_PORT=8080
+KSERVE_PREDICTIVE_SERVER_GRPC_PORT=8081
+KSERVE_PREDICTIVE_SERVER_METRICS_PORT=8082
+KSERVE_PREDICTIVE_SERVER_DEBUG=false
+KSERVE_PREDICTIVE_SERVER_LOG_LEVEL=INFO
+KSERVE_PREDICTIVE_SERVER_ACCESS_LOG=true
 
 # Model repository
-MLSERVER_MODEL_REPOSITORY_ROOT=/mnt/models
-MLSERVER_LOAD_MODELS_AT_STARTUP=true
+KSERVE_PREDICTIVE_SERVER_MODEL_REPOSITORY_ROOT=/mnt/models
+KSERVE_PREDICTIVE_SERVER_LOAD_MODELS_AT_STARTUP=true
 
 # Parallel inference
-MLSERVER_PARALLEL_WORKERS=1
-MLSERVER_PARALLEL_WORKERS_TIMEOUT=5
+KSERVE_PREDICTIVE_SERVER_PARALLEL_WORKERS=1
+KSERVE_PREDICTIVE_SERVER_PARALLEL_WORKERS_TIMEOUT=5
 
 # Tracing
-MLSERVER_TRACING_SERVER=jaeger:4317
+KSERVE_PREDICTIVE_SERVER_TRACING_SERVER=jaeger:4317
 ```
 
-Model-specific settings use the `MLSERVER_MODEL_` prefix or a `.env` file alongside `model-settings.json`.
-
----
-
-## CI/CD Pipelines
-
-MLServer uses Konflux for container image builds and Prow for pre-merge testing:
-
-| Pipeline | Trigger | Purpose |
-|----------|---------|---------|
-| Konflux build | Push to `release/*` | Build and publish container images |
-| Prow pre-submit | PR opened | Run unit and integration tests |
-| Early-gate | PR opened | Fast validation of critical paths |
-| Tag creation | Manual / workflow | Create release tags |
-
-See the `.tekton/` directory for pipeline definitions and `.github/workflows/` for GitHub Actions workflows.
+Model-specific settings use the `KSERVE_PREDICTIVE_SERVER_MODEL_` prefix or a `.env` file alongside `model-settings.json`.

@@ -1,18 +1,30 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Security Policy
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in MLServer, please report it
+If you discover a security vulnerability in KServe Predictive Server, please report it
 responsibly. **Do not open a public GitHub issue.**
 
 Instead, please report vulnerabilities through one of the following channels:
 
-- **Red Hat Product Security:** If you are using MLServer as part of
-  Red Hat OpenShift AI, report via
-  [Red Hat's vulnerability reporting process](https://access.redhat.com/security/team/contact/).
-
 - **GitHub Security Advisories:** Use the
-  [private vulnerability reporting](https://github.com/opendatahub-io/MLServer/security/advisories/new)
+  [private vulnerability reporting](https://github.com/kserve/predictive-server/security/advisories/new)
   feature on this repository.
 
 Please include:
@@ -32,10 +44,10 @@ may receive backports on a case-by-case basis.
 
 ## Security Model
 
-MLServer operates in one of two security modes:
+KServe Predictive Server operates in one of two security modes:
 
 - **PRODUCTION** — enforced when a trusted runtimes allowlist file exists
-  at `/etc/mlserver/trusted-runtimes.json`. Only explicitly allowlisted
+  at `/etc/kserve_predictive_server/trusted-runtimes.json`. Only explicitly allowlisted
   model implementations can be loaded.
 
 - **DEVELOPMENT** — active when no allowlist file exists. Allows dynamic

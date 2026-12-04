@@ -1,5 +1,19 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """
-Build the animated MLServer architecture diagram as a self-contained HTML file.
+Build the animated KServe Predictive Server architecture diagram as a self-contained HTML file.
 
 Uses Kubernetes-style node icons from the diagrams library (Apache-2.0 licensed)
 and Simple Icons brand logos (MIT licensed). All icons are embedded as base64
@@ -75,7 +89,7 @@ html = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>MLServer — Production Deployment Topology</title>
+<title>KServe Predictive Server — Production Deployment Topology</title>
 <style>
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
   body {{ background: #f5f6f8; display: flex; justify-content: center;
@@ -154,7 +168,7 @@ html = f"""<!DOCTYPE html>
 
   <!-- ═══ TITLE ═══ -->
   <text x="550" y="32" fill="#222" font-size="20" font-weight="700"
-    text-anchor="middle">MLServer — Production Deployment Topology</text>
+    text-anchor="middle">KServe Predictive Server — Production Deployment Topology</text>
   <text x="550" y="50" fill="#666" font-size="11"
     text-anchor="middle">V2 Inference Protocol  ·  REST + gRPC  ·  Kubernetes Native</text>
 
@@ -183,24 +197,24 @@ html = f"""<!DOCTYPE html>
   <!-- ═══ Security ═══ -->
   <rect x="895" y="225" width="165" height="95" class="cluster" stroke="#C0392B"/>
   <text x="977" y="242" class="cluster-title" fill="#C0392B">Security</text>
-{node("cm", "trusted-runtimes.json", 977, 282, sublabel="(/etc/mlserver/)")}
+{node("cm", "trusted-runtimes.json", 977, 282, sublabel="(/etc/kserve_predictive_server/)")}
 
-  <!-- ═══ MLServer Pod ═══ -->
+  <!-- ═══ KServe Predictive Server Pod ═══ -->
   <rect x="150" y="220" width="530" height="105" class="cluster-solid"
     fill="#2E6EB5" stroke="#2E6EB5"/>
-  <text x="415" y="238" class="cluster-title" fill="#2E6EB5">MLServer Pod</text>
+  <text x="415" y="238" class="cluster-title" fill="#2E6EB5">KServe Predictive Server Pod</text>
 
 {node("svc", "REST :8080", 210, 285, sublabel="SVC")}
 {node("svc", "gRPC :8081", 330, 285, sublabel="SVC")}
 {node("svc", "Metrics :8082", 450, 285, sublabel="SVC")}
 {node("cm", "InferenceService", 580, 285, sublabel="CRD")}
 
-  <!-- ═══ MLServer Container ═══ -->
+  <!-- ═══ KServe Predictive Server Container ═══ -->
   <rect x="150" y="345" width="530" height="145" class="cluster-solid"
     fill="#4B9A1E" stroke="#4B9A1E"/>
-  <text x="415" y="363" class="cluster-title" fill="#4B9A1E">MLServer Container</text>
+  <text x="415" y="363" class="cluster-title" fill="#4B9A1E">KServe Predictive Server Container</text>
 
-{node("pod", "MLServer", 415, 425, size=56, sublabel="(main process)")}
+{node("pod", "KServe Predictive Server", 415, 425, size=56, sublabel="(main process)")}
 
   <!-- ═══ Shipped Runtimes ═══ -->
   <rect x="150" y="510" width="530" height="120" class="cluster-solid"
@@ -233,20 +247,20 @@ html = f"""<!DOCTYPE html>
   <!-- Ingress → gRPC SVC (right then down) -->
 {arrow("M 95,235 L 330,235 L 330,258", "arrow-blue", "flow-right", "ah-blue")}
 
-  <!-- REST SVC → MLServer pod (down then right) -->
+  <!-- REST SVC → KServe Predictive Server pod (down then right) -->
 {arrow("M 210,315 L 210,400 L 380,400", "arrow-green", "flow-down", "ah-green")}
 
-  <!-- gRPC SVC → MLServer pod (down then right) -->
+  <!-- gRPC SVC → KServe Predictive Server pod (down then right) -->
 {arrow("M 330,315 L 330,400 L 390,400", "arrow-green", "flow-down", "ah-green")}
 
-  <!-- Metrics SVC → MLServer pod (down) -->
+  <!-- Metrics SVC → KServe Predictive Server pod (down) -->
 {arrow("M 450,315 L 450,400 L 440,400", "arrow-green", "flow-down", "ah-green")}
 
   <!-- KServe → InferenceService CRD (down then left) -->
 {arrow("M 600,200 L 600,258", "arrow-blue", "flow-down", "ah-blue",
        "reconcile", 618, 230)}
 
-  <!-- InferenceService CRD → MLServer pod (down then left) -->
+  <!-- InferenceService CRD → KServe Predictive Server pod (down then left) -->
 {arrow("M 580,315 L 580,400 L 445,400", "arrow-blue", "flow-down", "ah-blue",
        "manage pod", 530, 360)}
 
@@ -257,32 +271,32 @@ html = f"""<!DOCTYPE html>
   <!-- Prometheus → Grafana (horizontal) -->
 {arrow("M 780,165 L 805,165", "arrow-red", "flow-right", "ah-red")}
 
-  <!-- Security ConfigMap → MLServer (left then down) -->
+  <!-- Security ConfigMap → KServe Predictive Server (left then down) -->
 {arrow("M 895,282 L 680,282 L 680,425 L 448,425", "arrow-red", "flow-left", "ah-red",
        "mount", 790, 272)}
 
-  <!-- MLServer → Runtimes (down then left/right) -->
+  <!-- KServe Predictive Server → Runtimes (down then left/right) -->
 {arrow("M 380,460 L 380,490 L 225,490 L 225,548", "arrow-cyan", "flow-down", "ah-cyan")}
 {arrow("M 395,460 L 395,490 L 345,490 L 345,548", "arrow-cyan", "flow-down", "ah-cyan")}
 {arrow("M 435,460 L 435,490 L 465,490 L 465,548", "arrow-cyan", "flow-down", "ah-cyan")}
 {arrow("M 450,460 L 450,490 L 585,490 L 585,548", "arrow-cyan", "flow-down", "ah-cyan")}
 
-  <!-- MLServer → Model Store (right then down) -->
+  <!-- KServe Predictive Server → Model Store (right then down) -->
 {arrow("M 445,445 L 690,445 L 690,570 L 750,570", "arrow-orange", "flow-right", "ah-orange",
        "load artifacts", 690, 510)}
 
-  <!-- MLServer → S3 (right then down) -->
+  <!-- KServe Predictive Server → S3 (right then down) -->
 {arrow("M 450,440 L 700,440 L 700,475 L 910,475 L 910,548", "arrow-orange", "flow-right", "ah-orange",
        "fetch remote", 810, 465)}
 
-  <!-- Response path back: MLServer → REST → Ingress → Client -->
+  <!-- Response path back: KServe Predictive Server → REST → Ingress → Client -->
 {arrow("M 395,395 L 195,395 L 195,310", "arrow-green", "flow-left", "ah-green")}
 {arrow("M 195,270 L 80,270 L 80,240", "arrow-green", "flow-left", "ah-green")}
 {arrow("M 65,200 L 65,135", "arrow-green", "flow-up", "ah-green")}
 
   <!-- ═══ FOOTER ═══ -->
   <text x="550" y="690" fill="#888" font-size="10" text-anchor="middle">
-    opendatahub-io/MLServer  ·  V2 Inference Protocol  ·  Apache-2.0
+    kserve/predictive-server  ·  V2 Inference Protocol  ·  Apache-2.0
   </text>
   <text x="550" y="705" fill="#999" font-size="9" text-anchor="middle">
     Shipped runtimes: sklearn · xgboost · lightgbm · onnx

@@ -1,6 +1,25 @@
-# Getting Started with MLServer
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
 
-This guide will help you get started creating machine learning microservices with MLServer
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# Getting Started with KServe Predictive Server
+
+This guide will help you get started creating machine learning microservices with KServe Predictive Server
 in less than 30 minutes. Our use case will be to create a service that helps us compare the similarity
 between two documents. Think about whenever you are comparing a book, news article, blog post,
 or tutorial to read next, wouldn't it be great to have a way to compare with
@@ -10,13 +29,13 @@ That's what we'll focus on this guide, on creating a document similarity service
 The code is showcased as if it were cells inside a notebook but you can run each of the steps
 inside Python files with minimal effort.
 
-## 00 What is MLServer?
+## 00 What is KServe Predictive Server?
 
-MLServer is an open-source Python library for building production-ready asynchronous APIs for machine learning models.
+KServe Predictive Server is an open-source Python library for building production-ready asynchronous APIs for machine learning models.
 
 ## 01 Dependencies
 
-The first step is to install `mlserver`, the `spacy` library, and the [language model](https://spacy.io/models/en#en_core_web_lg)
+The first step is to install `kserve_predictive_server`, the `spacy` library, and the [language model](https://spacy.io/models/en#en_core_web_lg)
 `spacy` will need for our use case. We will also download the `wikipedia-api` library to
 test our use case with a few fun summaries.
 
@@ -30,7 +49,7 @@ Let's first install these libraries.
 
 
 ```python
-pip install mlserver spacy wikipedia-api
+pip install kserve-predictive-server spacy wikipedia-api
 ```
 
 We will also need to download the language model separately once we have spaCy inside our virtual environment.
@@ -46,12 +65,17 @@ change the cell type to bash.
 
 ## 02 Set Up
 
-![setup](../assets/mlserver_setup.png)
+```mermaid
+flowchart LR
+    settings["settings.json<br/>(optional)"] --> server["KServe Predictive Server"]
+    model["model-settings.json"] --> server
+    code["model.py"] --> server
+```
 
-At its core, MLServer requires that users give it 3 things, a `model-settings.json` file with
+At its core, KServe Predictive Server requires that users give it 3 things, a `model-settings.json` file with
 information about the model, an (optional) `settings.json` file with information related to the server you
 are about to set up, and a `.py` file with the load-predict recipe for your model (as shown in the
-picture above).
+diagram above).
 
 Let's create a directory for our model.
 
@@ -145,10 +169,10 @@ Time to create a machine learning API for our use-case. 😎
 
 ## 03 Building a Service
 
-MLServer allows us to wrap machine learning models into APIs and build microservices with
+KServe Predictive Server allows us to wrap machine learning models into APIs and build microservices with
 replicas of a single model, or different models all together.
 
-To create a service with MLServer, we will define a class with two asynchronous functions, one that
+To create a service with KServe Predictive Server, we will define a class with two asynchronous functions, one that
 loads the model and another one to run inference (or predict) with. The former will load the
 `spacy` model we tested in the last section, and the latter will take in a list with the two
 documents we want to compare. Lastly, our function will return a `numpy` array with a single
@@ -159,8 +183,8 @@ it `my_model.py`.
 ```python
 # similarity_model/my_model.py
 
-from mlserver.codecs import decode_args
-from mlserver import MLModel
+from kserve_predictive_server.codecs import decode_args
+from kserve_predictive_server import MLModel
 from typing import List
 import numpy as np
 import spacy
@@ -179,12 +203,12 @@ class MyKulModel(MLModel):
         return np.array(doc1.similarity(doc2))
 ```
 
-Now that we have our model file ready to go, the last piece of the puzzle is to tell MLServer a bit of info
+Now that we have our model file ready to go, the last piece of the puzzle is to tell KServe Predictive Server a bit of info
 about it. In particular, it wants (or needs) to know the name of the model and how to implement
 it. The former can be anything you want (and it will be part of the URL of your API), and the latter will
 follow the recipe of `name_of_py_file_with_your_model.class_with_your_model`.
 
-Let's create the `model-settings.json` file MLServer is expecting inside our `similarity_model` directory
+Let's create the `model-settings.json` file KServe Predictive Server is expecting inside our `similarity_model` directory
 and add the name and the implementation of our model to it.
 
 
@@ -201,23 +225,23 @@ and add the name and the implementation of our model to it.
 Now that everything is in place, we can start serving predictions locally to test how things would play
 out for our future users. We'll initiate our server via the command line, and later on we'll see how to
 do the same via Python files. Here's where we are at right now in the process of developing microservices
-with MLServer.
+with KServe Predictive Server.
 
 ![start](../assets/start_service.png)
 
 As you can see in the image, our server will be initialized with three entry points, one for HTTP requests,
-another for gRPC, and another for the metrics. To learn more about the powerful metrics feature of MLServer,
-please visit the relevant docs page [here](https://mlserver.readthedocs.io/en/latest/user-guide/metrics.html).
+another for gRPC, and another for the metrics. To learn more about the powerful metrics feature of KServe Predictive Server,
+please visit the relevant docs page [here](https://kserve_predictive_server.readthedocs.io/en/latest/user-guide/metrics.html).
 To learn more about gRPC, please see this tutorial [here](https://realpython.com/python-microservices-grpc/).
 
 To start our service, open up a terminal and run the following command.
 
 ```bash
-mlserver start similarity_model/
+kserve-predictive-server start similarity_model/
 ```
 
 Note: If this is a fresh terminal, make sure you activate your environment before you run the command above.
-If you run the command above from your notebook (e.g. `!mlserver start similarity_model/`),
+If you run the command above from your notebook (e.g. `!kserve-predictive-server start similarity_model/`),
 you will have to send the request below from another notebook or terminal since the cell will continue to run
 until you turn it off.
 
@@ -228,7 +252,7 @@ to our service and use the `requests` library to [POST](https://www.baeldung.com
 
 
 ```python
-from mlserver.codecs import StringCodec
+from kserve_predictive_server.codecs import StringCodec
 import requests
 ```
 
@@ -303,7 +327,7 @@ standardized way. This protocol enables the use of machine learning models on a 
 devices without requiring changes to the model or its code. The OIP is useful because it allows us
 to integrate machine learning into a wide range of applications in a standard way.
 
-All URLs you create with MLServer will have the following structure.
+All URLs you create with KServe Predictive Server will have the following structure.
 
 ![v2](../assets/urlv2.png)
 
@@ -315,7 +339,7 @@ means that you won't have to wonder where the next driver is going to come out o
 and are about to take a turn, instead, you can focus on getting to where you're going to without much worrying.
 
 ```{note}
-Beyond inference endpoints, MLServer also provides metadata and security
+Beyond inference endpoints, KServe Predictive Server also provides metadata and security
 endpoints like `/v2/health`, `/v2/models`, and `/v2/runtimes` (for querying
 runtime security configuration). See the [OpenAPI documentation](../user-guide/openapi.md)
 for the full list of available endpoints.
@@ -328,8 +352,8 @@ Let's describe what each of the components of our `inference_request` does.
 - `parameters`: allows us to specify the `content_type` beyond the data types
 - `data`: the inputs to our predict function.
 
-To learn more about the OIP and how MLServer content types work, please have a looks at their
-[docs page here](https://mlserver.readthedocs.io/en/latest/user-guide/content-type.html).
+To learn more about the OIP and how KServe Predictive Server content types work, please have a looks at their
+[docs page here](https://kserve_predictive_server.readthedocs.io/en/latest/user-guide/content-type.html).
 
 ## 05 Creating Model Replicas
 
@@ -353,13 +377,13 @@ Let's stop our server, change the settings of it, start it again, and test it.
 
 
 ```bash
-mlserver start similarity_model
+kserve-predictive-server start similarity_model
 ```
 
 ![multiplemodels](../assets/multiple_models.png)
 
 As you can see in the output of the terminal in the picture above, we now have 3 models running in
-parallel. The reason you might see 4 is because, by default, MLServer will print the name of the
+parallel. The reason you might see 4 is because, by default, KServe Predictive Server will print the name of the
 initialized model if it is one or more, and it will also print one for each of the replicas
 specified in the settings.
 
@@ -451,7 +475,7 @@ the directory we've been using for our service (`similarity_model`).
 ```python
 # similarity_model/requirements.txt
 
-mlserver
+kserve_predictive_server
 spacy==3.6.0
 https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.6.0/en_core_web_lg-3.6.0-py3-none-any.whl
 ```
@@ -462,11 +486,11 @@ of **docker images** before, here's a short description.
 
 > A Docker image is a lightweight, standalone, and executable package that includes everything needed to run a piece of software, including code, libraries, dependencies, and settings. It's like a carry-on bag for your application, containing everything it needs to travel safely and run smoothly in different environments. Just as a carry-on bag allows you to bring your essentials with you on a trip, a Docker image enables you to transport your application and its requirements across various computing environments, ensuring consistent and reliable deployment.
 
-MLServer has a convenient function that lets us create docker images with our services. Let's use it.
+KServe Predictive Server has a convenient function that lets us create docker images with our services. Let's use it.
 
 
 ```python
-mlserver build similarity_model/ -t 'fancy_ml_service'
+kserve-predictive-server build similarity_model/ -t 'fancy_ml_service'
 ```
 
 We can check that our image was successfully build not only by looking at the logs of the previous
@@ -490,7 +514,7 @@ to a production serving platform like [KServe](https://kserve.github.io/website/
 or via different offerings available through the many cloud providers out there (e.g. AWS Lambda, Google
 Cloud Run, etc.). You could also run this image anywhere else where you can bring your docker image with you.
 
-To learn more about MLServer and the different ways in which you can use it, head over to the
-[examples](https://mlserver.readthedocs.io/en/latest/examples/index.html) section
-or the [user guide](https://mlserver.readthedocs.io/en/latest/user-guide/index.html). To learn about
-some of the deployment options available, head over to the docs [here](https://mlserver.readthedocs.io/en/stable/user-guide/deployment/index.html).
+To learn more about KServe Predictive Server and the different ways in which you can use it, head over to the
+[examples](https://kserve_predictive_server.readthedocs.io/en/latest/examples/index.html) section
+or the [user guide](https://kserve_predictive_server.readthedocs.io/en/latest/user-guide/index.html). To learn about
+some of the deployment options available, head over to the docs [here](https://kserve_predictive_server.readthedocs.io/en/stable/user-guide/deployment/index.html).

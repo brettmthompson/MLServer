@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Native setup/rollback failures must not strand sockets in Context.term()."""
 
 import asyncio
@@ -20,9 +34,9 @@ async def socket_probe(case, directory, status):
     import zmq
     import zmq.asyncio
     from multiprocessing.reduction import ForkingPickler
-    from mlserver.parallel import zmq as transport
-    from mlserver.parallel.messages import ModelRequestMessage
-    from mlserver.parallel.worker import Worker
+    from kserve_predictive_server.parallel import zmq as transport
+    from kserve_predictive_server.parallel.messages import ModelRequestMessage
+    from kserve_predictive_server.parallel.worker import Worker
 
     owner, boundary, mode = case
     loop = asyncio.get_running_loop()
@@ -270,8 +284,12 @@ def test_socket_setup_retains_release_ownership(owner, boundary, mode, tmp_path)
     # policy and recorded native state, and supervise close externally because a blocked
     # Context.term prevents asyncio watchdogs from running. Only test-owned children are
     # killed on failure.
-    policy = os.environ.get("MLSERVER_TEST_SOCKET_LOOP_POLICY", "asyncio")
-    folder = Path(os.environ.get("MLSERVER_TEST_SOCKET_EVIDENCE", str(tmp_path)))
+    policy = os.environ.get(
+        "KSERVE_PREDICTIVE_SERVER_TEST_SOCKET_LOOP_POLICY", "asyncio"
+    )
+    folder = Path(
+        os.environ.get("KSERVE_PREDICTIVE_SERVER_TEST_SOCKET_EVIDENCE", str(tmp_path))
+    )
     folder.mkdir(parents=True, exist_ok=True)
     stem = f"{policy}-{owner}-{boundary}-{mode}"
     status, log = folder / (stem + ".json"), folder / (stem + ".log")
@@ -322,7 +340,7 @@ def test_socket_setup_retains_release_ownership(owner, boundary, mode, tmp_path)
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path.cwd()))
-    if os.environ.get("MLSERVER_TEST_SOCKET_LOOP_POLICY") == "uvloop":
+    if os.environ.get("KSERVE_PREDICTIVE_SERVER_TEST_SOCKET_LOOP_POLICY") == "uvloop":
         import uvloop
 
         uvloop.install()

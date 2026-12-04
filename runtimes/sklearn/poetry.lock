@@ -279,9 +279,9 @@ files = [
 ]
 
 [[package]]
-name = "mlserver"
-version = "1.7.0.dev0"
-description = "MLServer"
+name = "kserve-predictive-server"
+version = "0.1.0"
+description = "KServe Predictive Server"
 optional = false
 python-versions = ">=3.11,<3.13"
 groups = ["main", "dev"]
@@ -1328,4 +1328,4 @@ test = ["big-O", "importlib-resources ; python_version < \"3.9\"", "jaraco.funct
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<3.13"
-content-hash = "4a7d3e6c6db0ff988219479a38b284fa91d3156878eca2906f1d5abfc5e24485"
+content-hash = "815e6cf1ac906d674b2fc664c300b390b876969852d033b3fdd743aaddf24d0b"

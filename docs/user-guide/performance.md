@@ -1,6 +1,22 @@
+<!--
+Copyright 2026 The KServe Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Inference Performance Options
 
-MLServer provides optional paths for reducing request conversion, frontend JSON
+KServe Predictive Server provides optional paths for reducing request conversion, frontend JSON
 processing and inference IPC overhead. Each option can be enabled independently.
 Choose settings using your model, request sizes and concurrency; compare
 throughput, tail latency, CPU use and memory before adopting a configuration.
@@ -12,11 +28,11 @@ root of the model repository. They can also be set with environment variables.
 
 | Setting | Default | Environment variable |
 | --- | --- | --- |
-| `grpc_raw_input_buffers` | `false` | `MLSERVER_GRPC_RAW_INPUT_BUFFERS` |
-| `rest_worker_json` | `false` | `MLSERVER_REST_WORKER_JSON` |
-| `rest_binary_tensor` | `false` | `MLSERVER_REST_BINARY_TENSOR` |
-| `rest_worker_binary` | `false` | `MLSERVER_REST_WORKER_BINARY` |
-| `parallel_inference_transport` | `"queue"` | `MLSERVER_PARALLEL_INFERENCE_TRANSPORT` |
+| `grpc_raw_input_buffers` | `false` | `KSERVE_PREDICTIVE_SERVER_GRPC_RAW_INPUT_BUFFERS` |
+| `rest_worker_json` | `false` | `KSERVE_PREDICTIVE_SERVER_REST_WORKER_JSON` |
+| `rest_binary_tensor` | `false` | `KSERVE_PREDICTIVE_SERVER_REST_BINARY_TENSOR` |
+| `rest_worker_binary` | `false` | `KSERVE_PREDICTIVE_SERVER_REST_WORKER_BINARY` |
+| `parallel_inference_transport` | `"queue"` | `KSERVE_PREDICTIVE_SERVER_PARALLEL_INFERENCE_TRANSPORT` |
 
 For example, the following enables all four options with two worker processes:
 
@@ -34,17 +50,17 @@ Install the optional `zmq` extra before selecting that transport. In a
 Poetry-managed application, use:
 
 ```bash
-poetry add "mlserver[zmq]"
+poetry add "kserve-predictive-server[zmq]"
 ```
 
-From an MLServer source checkout, use `poetry install -E zmq` instead. Then start
+From an KServe Predictive Server source checkout, use `poetry install -E zmq` instead. Then start
 the repository normally:
 
 ```bash
-poetry run mlserver start .
+poetry run kserve-predictive-server start .
 ```
 
-Restart MLServer after changing server settings. Choose the worker count for
+Restart KServe Predictive Server after changing server settings. Choose the worker count for
 your CPU and model-memory budget; see [Parallel Inference](./parallel-inference.md).
 
 ### Raw FP32 gRPC Inputs

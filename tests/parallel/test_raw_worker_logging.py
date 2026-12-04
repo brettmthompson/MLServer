@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Raw REST errors need the same worker traceback as ordinary inference."""
 
 from functools import partial
@@ -9,12 +23,12 @@ from unittest.mock import AsyncMock
 from prometheus_client import CollectorRegistry
 import pytest
 
-from mlserver.parallel.errors import WorkerError
-from mlserver.parallel.messages import ModelRequestMessage
-from mlserver.parallel.worker import Worker
-from mlserver.registry import MultiModelRegistry
-from mlserver.rest.worker import RAW_INFER_METHOD, RawReply
-from mlserver.settings import Settings, ModelSettings
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.parallel.messages import ModelRequestMessage
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.rest.worker import RAW_INFER_METHOD, RawReply
+from kserve_predictive_server.settings import Settings, ModelSettings
 
 from ..fixtures import ErrorModel
 
@@ -53,7 +67,7 @@ async def test_raw_model_error_logs_one_worker_traceback(
         response = await error_worker._process_request(envelope)
     else:
         pytest.importorskip("zmq")
-        from mlserver.parallel.zmq import _reply
+        from kserve_predictive_server.parallel.zmq import _reply
 
         socket = SimpleNamespace(send=AsyncMock())
         await _reply(error_worker, envelope, socket)
@@ -63,7 +77,7 @@ async def test_raw_model_error_logs_one_worker_traceback(
     errors = [
         record
         for record in caplog.records
-        if record.name == "mlserver.parallel" and record.exc_info
+        if record.name == "kserve_predictive_server.parallel" and record.exc_info
     ]
     assert len(errors) == 1
     assert "error-model" in errors[0].getMessage()

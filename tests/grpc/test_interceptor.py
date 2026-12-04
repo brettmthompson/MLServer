@@ -1,13 +1,30 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 from pytest_lazyfixture import lazy_fixture
 
 from grpc import StatusCode
-from mlserver.grpc.interceptors import PromServerInterceptor
-from mlserver.codecs import StringCodec
-from mlserver.grpc import converters
-from mlserver.grpc.server import GRPCServer
-from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
-from mlserver.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.interceptors import PromServerInterceptor
+from kserve_predictive_server.codecs import StringCodec
+from kserve_predictive_server.grpc import converters
+from kserve_predictive_server.grpc.server import GRPCServer
+from kserve_predictive_server.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
 
 
 @pytest.mark.parametrize("sum_model", [lazy_fixture("text_model")])

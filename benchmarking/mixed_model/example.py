@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Generate two fixed ONNX artifacts and a reproducible correctness scenario."""
 
 import argparse
@@ -56,7 +70,7 @@ def generate(directory: Path, cuda: bool, width: int = 2048) -> None:
             )
         settings = {
             "name": name,
-            "implementation": "mlserver_onnx.OnnxModel",
+            "implementation": "kserve_predictive_server_onnx.OnnxModel",
             "parameters": {"uri": "model.onnx", "version": "1", "extra": extra},
         }
         (folder / "model-settings.json").write_text(json.dumps(settings))
@@ -83,7 +97,7 @@ def generate(directory: Path, cuda: bool, width: int = 2048) -> None:
                 ],
             )
         )
-    packages = ["mlserver", "mlserver-onnx", "onnx"]
+    packages = ["kserve_predictive_server", "kserve-predictive-server-onnx", "onnx"]
     packages.extend(importlib.metadata.packages_distributions().get("onnxruntime", []))
     config = dict(
         rate=60,

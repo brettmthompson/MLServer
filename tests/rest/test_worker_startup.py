@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Normal app construction tests for opt-in worker JSON; no network listeners."""
 
 import json
@@ -8,13 +22,13 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 import pytest
 
-from mlserver import ModelSettings, Settings
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.model import MLModel
-from mlserver.rest.app import APIRoute, create_app
-from mlserver.rest.endpoints import Endpoints
-from mlserver.rest.worker import RawEndpoints
-from mlserver.types import InferenceRequest
+from kserve_predictive_server import ModelSettings, Settings
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.rest.app import APIRoute, create_app
+from kserve_predictive_server.rest.endpoints import Endpoints
+from kserve_predictive_server.rest.worker import RawEndpoints
+from kserve_predictive_server.types import InferenceRequest
 
 
 @pytest.fixture

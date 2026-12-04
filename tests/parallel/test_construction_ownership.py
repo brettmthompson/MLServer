@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Acquisition failures are owned through the existing async registry API."""
 
 import asyncio
@@ -7,11 +21,11 @@ import sys
 
 import pytest
 
-from mlserver.parallel.dispatcher import Dispatcher
-from mlserver.parallel.errors import InferencePoolUnavailable
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.registry import InferencePoolRegistry
-from mlserver.parallel.worker import Worker
+from kserve_predictive_server.parallel.dispatcher import Dispatcher
+from kserve_predictive_server.parallel.errors import InferencePoolUnavailable
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.registry import InferencePoolRegistry
+from kserve_predictive_server.parallel.worker import Worker
 
 from .test_startup_ownership import assert_retired
 from .test_lifecycle_recovery import wait_until
@@ -113,7 +127,7 @@ async def test_server_start_owns_default_pool_acquisition_failure(
     # or parent queues.
     # Method: Fault the real default-worker start after spawn, invoke server.start and
     # inspect liveness, task inventory and each child's retired endpoints.
-    from mlserver.server import MLServer
+    from kserve_predictive_server.server import KServePredictiveServer
 
     original = Worker.start
     workers = []
@@ -124,7 +138,7 @@ async def test_server_start_owns_default_pool_acquisition_failure(
         raise OSError("default worker exposed then failed")
 
     monkeypatch.setattr(Worker, "start", start)
-    server = MLServer(settings)
+    server = KServePredictiveServer(settings)
     assert not server._inference_pool_registry._default_pool._workers
     try:
         with pytest.raises(OSError, match="default worker exposed"):
@@ -151,7 +165,7 @@ async def test_default_activation_failure_is_owned_and_retryable(
     # Method: Inject each setup boundary, inspect real acquired children and registry
     # owners, then remove the fault and verify ready-worker capacity.
     import signal
-    from mlserver.parallel import registry as registry_module
+    from kserve_predictive_server.parallel import registry as registry_module
 
     previous = signal.getsignal(signal.SIGCHLD)
     registry = InferencePoolRegistry(settings)
@@ -331,7 +345,7 @@ async def test_parent_transport_setup_failure_has_a_cleanup_owner(
     # then inspect actual context state and registry ownership.
     if settings.parallel_inference_transport != "zmq":
         pytest.skip("ZeroMQ acquisition boundary")
-    from mlserver.parallel import zmq as transport
+    from kserve_predictive_server.parallel import zmq as transport
 
     registry = InferencePoolRegistry(settings)
     await registry.load_model(sum_model)
@@ -511,7 +525,7 @@ async def test_partial_worker_queue_allocation_is_released(
     # being no child PID.
     # Method: Fault the second Queue allocation during named-pool load and inspect the
     # first native queue; finally release test-owned handles even on failure.
-    from mlserver.parallel import worker as worker_module
+    from kserve_predictive_server.parallel import worker as worker_module
 
     registry = InferencePoolRegistry(settings)
     acquired = []

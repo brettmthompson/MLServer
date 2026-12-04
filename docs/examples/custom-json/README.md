@@ -1,8 +1,27 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Serving a custom model with JSON serialization
 
-The `mlserver` package comes with inference runtime implementations for `scikit-learn` and `xgboost` models.
+The `kserve_predictive_server` package comes with inference runtime implementations for `scikit-learn` and `xgboost` models.
 However, some times we may also need to roll out our own inference server, with custom logic to perform inference.
-To support this scenario, MLServer makes it really easy to create your own extensions, which can then be containerised and deployed in a production environment.
+To support this scenario, KServe Predictive Server makes it really easy to create your own extensions, which can then be containerised and deployed in a production environment.
 
 ## Overview
 
@@ -11,7 +30,7 @@ quickly bootstrap existing models that utilize JSON based model inputs.
 
 ## Serving
 
-The next step will be to serve our model using `mlserver`. 
+The next step will be to serve our model using `kserve-predictive-server`.
 For that, we will first implement an extension which serve as the _runtime_ to perform inference using our custom `Hello World JSON` model.
 
 ### Custom inference runtime
@@ -28,8 +47,8 @@ This is a trivial model to demonstrate how to conceptually work with JSON inputs
 import json
 
 from typing import Dict, Any
-from mlserver import MLModel, types
-from mlserver.codecs import StringCodec
+from kserve_predictive_server import MLModel, types
+from kserve_predictive_server.codecs import StringCodec
 
 
 class JsonHelloWorldModel(MLModel):
@@ -104,10 +123,10 @@ The next step will be to create 2 configuration files:
 
 ### Start serving our model
 
-Now that we have our config in-place, we can start the server by running `mlserver start .`. This needs to either be ran from the same directory where our config files are or pointing to the folder where they are.
+Now that we have our config in-place, we can start the server by running `kserve-predictive-server start .`. This needs to either be ran from the same directory where our config files are or pointing to the folder where they are.
 
 ```shell
-mlserver start .
+kserve-predictive-server start .
 ```
 
 Since this command will start the server and block the terminal, waiting for requests, this will need to be ran in the background on a separate terminal.
@@ -115,24 +134,24 @@ Since this command will start the server and block the terminal, waiting for req
 ### Send test inference request (REST)
 
 
-We now have our model being served by `mlserver`.
+We now have our model being served by `kserve_predictive_server`.
 To make sure that everything is working as expected, let's send a request from our test set.
 
-For that, we can use the Python types that `mlserver` provides out of box, or we can build our request manually.
+For that, we can use the Python types that `kserve_predictive_server` provides out of box, or we can build our request manually.
 
 
 ```python
 import requests
 import json
-from mlserver.types import InferenceResponse
-from mlserver.codecs.string import StringRequestCodec
+from kserve_predictive_server.types import InferenceResponse
+from kserve_predictive_server.codecs.string import StringRequestCodec
 from pprint import PrettyPrinter
 
 pp = PrettyPrinter(indent=1)
 
 inputs = {"name": "Foo Bar", "message": "Hello from Client (REST)!"}
 
-# NOTE: this uses characters rather than encoded bytes. It is recommended that you use the `mlserver` types to assist in the correct encoding.
+# NOTE: this uses characters rather than encoded bytes. It is recommended that you use the `kserve_predictive_server` types to assist in the correct encoding.
 inputs_string = json.dumps(inputs)
 
 inference_request = {
@@ -165,7 +184,7 @@ pp.pprint(output)
 Utilizing string data with the gRPC interface can be a bit tricky. To ensure we are correctly handling inputs and
 outputs we will be handled correctly.
 
-For simplicity in this case, we leverage the Python types that `mlserver` provides out of the box. Alternatively,
+For simplicity in this case, we leverage the Python types that `kserve_predictive_server` provides out of the box. Alternatively,
 the gRPC stubs can be generated regenerated from the V2 specification directly for use by non-Python as well as 
 Python clients.
 
@@ -174,10 +193,10 @@ Python clients.
 import requests
 import json
 import grpc
-from mlserver.codecs.string import StringRequestCodec
-import mlserver.grpc.converters as converters
-import mlserver.grpc.dataplane_pb2_grpc as dataplane
-import mlserver.types as types
+from kserve_predictive_server.codecs.string import StringRequestCodec
+import kserve_predictive_server.grpc.converters as converters
+import kserve_predictive_server.grpc.dataplane_pb2_grpc as dataplane
+import kserve_predictive_server.types as types
 from pprint import PrettyPrinter
 
 pp = PrettyPrinter(indent=1)

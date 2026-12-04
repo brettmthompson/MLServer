@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """PR #356: real sockets and a foreign caller loop, with simulated workers.
 
 The barriers establish the ordering, not its frequency in native crashes.
@@ -15,10 +29,10 @@ import weakref
 
 import pytest
 
-from mlserver.parallel.dispatcher import Dispatcher
-from mlserver.parallel.errors import WorkerStop
-from mlserver.parallel.messages import ModelRequestMessage
-from mlserver.parallel.worker import Worker
+from kserve_predictive_server.parallel.dispatcher import Dispatcher
+from kserve_predictive_server.parallel.errors import WorkerStop
+from kserve_predictive_server.parallel.messages import ModelRequestMessage
+from kserve_predictive_server.parallel.worker import Worker
 
 
 async def wait_until(predicate):
@@ -53,7 +67,7 @@ async def test_stop_before_forwarded_send_starts(
         values = dict(spec=Worker, pid=42)
         if transport == "zmq":
             pytest.importorskip("zmq")
-            from mlserver.parallel.zmq import create_endpoint
+            from kserve_predictive_server.parallel.zmq import create_endpoint
 
             endpoint = create_endpoint(Path(directory), "r")
             setattr(responses, "_zmq_reply_endpoint", endpoint)
@@ -248,8 +262,12 @@ async def test_old_identity_cannot_send_or_close_replacement_with_same_pid():
     # blocked old send and exchange actual replies with the replacement before and after
     # stale cleanup.
     pytest.importorskip("zmq")
-    from mlserver.parallel.zmq import ParentTransport, create_endpoint, serve_requests
-    from mlserver.parallel.messages import ModelResponseMessage
+    from kserve_predictive_server.parallel.zmq import (
+        ParentTransport,
+        create_endpoint,
+        serve_requests,
+    )
+    from kserve_predictive_server.parallel.messages import ModelResponseMessage
     from unittest.mock import AsyncMock
 
     with tempfile.TemporaryDirectory(prefix="mls-incarnation-") as directory:
@@ -314,7 +332,7 @@ async def test_delayed_old_stop_preserves_replacement_routing_and_response():
     # and receives its own response.
     # Method: Schedule old/new message UUIDs on distinct Worker doubles, install
     # replacement routing and deliver old stop followed by the new response.
-    from mlserver.parallel.messages import ModelResponseMessage
+    from kserve_predictive_server.parallel.messages import ModelResponseMessage
 
     responses = get_context("spawn").Queue()
     old, replacement = Mock(spec=Worker, pid=42), Mock(spec=Worker, pid=42)
@@ -354,9 +372,9 @@ async def test_stopped_identity_bookkeeping_expires_after_owned_work_settles():
     # Method: Cycle 100 Worker doubles through response completion and stop, collect
     # them and inspect weak references plus response/socket maps.
     pytest.importorskip("zmq")
-    from mlserver.parallel.dispatcher import AsyncResponses
-    from mlserver.parallel.messages import ModelResponseMessage
-    from mlserver.parallel.zmq import ParentTransport, create_endpoint
+    from kserve_predictive_server.parallel.dispatcher import AsyncResponses
+    from kserve_predictive_server.parallel.messages import ModelResponseMessage
+    from kserve_predictive_server.parallel.zmq import ParentTransport, create_endpoint
 
     with tempfile.TemporaryDirectory(prefix="mls-revoke-") as directory:
         parent = ParentTransport(create_endpoint(Path(directory), "r"))
@@ -393,7 +411,7 @@ async def test_queued_cross_loop_send_observes_transport_failure(monkeypatch, fa
     # Method: Intercept forwarding to finish real close or inject a malformed native
     # reply before send begins; inspect completion and captured loop errors.
     zmq = pytest.importorskip("zmq")
-    from mlserver.parallel.zmq import create_endpoint
+    from kserve_predictive_server.parallel.zmq import create_endpoint
 
     owner = asyncio.get_running_loop()
     responses = get_context("spawn").Queue()
@@ -501,7 +519,7 @@ async def test_real_sigchld_invalidates_the_selected_worker_instance(
     # Method: Observe forget_worker on a real one-worker ZeroMQ registry, kill the
     # selected child and await replacement routing before querying worker metadata.
     pytest.importorskip("zmq")
-    from mlserver.parallel.registry import InferencePoolRegistry
+    from kserve_predictive_server.parallel.registry import InferencePoolRegistry
 
     settings.parallel_inference_transport = "zmq"
     settings.parallel_workers = 1
@@ -541,7 +559,7 @@ async def test_failed_queue_retirement_cannot_swallow_replacement_exit(
     # notification for the old cleanup owner.
     # Method: Use two Worker doubles with one numeric PID, fail old retirement, install
     # replacement routing and deliver its distinct exit status.
-    from mlserver.parallel.pool import InferencePool
+    from kserve_predictive_server.parallel.pool import InferencePool
 
     settings.parallel_workers = 0
     pool = InferencePool(settings)
@@ -584,7 +602,7 @@ async def test_revocation_cleanup_failure_still_confirms_all_native_exits(
     # Method: Wrap real forget_worker to raise once after revocation, close the pool and
     # inspect actual exit codes, queue endpoints/feeders and the repeated result.
     pytest.importorskip("zmq")
-    from mlserver.parallel.pool import InferencePool
+    from kserve_predictive_server.parallel.pool import InferencePool
     from .test_startup_ownership import assert_retired
 
     settings.parallel_inference_transport = "zmq"
@@ -628,8 +646,8 @@ async def test_response_group_survives_foreign_schedule_during_last_cleanup():
     # without stranding its caller thread.
     # Method: Use an instrumented set and thread events to force scheduling across the
     # empty observation, then report stop and inspect completion on the caller loop.
-    from mlserver.parallel.dispatcher import AsyncResponses
-    from mlserver.parallel.messages import ModelResponseMessage
+    from kserve_predictive_server.parallel.dispatcher import AsyncResponses
+    from kserve_predictive_server.parallel.messages import ModelResponseMessage
 
     pending = AsyncResponses()
     worker = Mock(spec=Worker, pid=42)

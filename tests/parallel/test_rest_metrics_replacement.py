@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Completed inference accounting must outlive a terminated model worker."""
 
 import asyncio
@@ -6,10 +20,10 @@ from pathlib import Path
 from httpx import AsyncClient
 import pytest
 
-from mlserver.parallel.pool import InferencePool
-from mlserver.server import MLServer
-from mlserver.settings import Settings, ModelSettings
-from mlserver.types import InferenceRequest
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.server import KServePredictiveServer
+from kserve_predictive_server.settings import Settings, ModelSettings
+from kserve_predictive_server.types import InferenceRequest
 
 from ..utils import RESTClient
 
@@ -43,7 +57,7 @@ async def replacement_ready(pool: InferencePool, stopped: int) -> None:
         await asyncio.sleep(0.01)
 
 
-def metrics(server: MLServer) -> tuple[float, ...]:
+def metrics(server: KServePredictiveServer) -> tuple[float, ...]:
     assert server._metrics_server is not None
     registry = server._metrics_server._endpoint._registry
     labels = {"model": "sum-model", "version": "v1.2.3"}
@@ -59,16 +73,16 @@ def metrics(server: MLServer) -> tuple[float, ...]:
 
 
 async def test_completed_metrics_survive_worker_termination_and_replacement(
-    mlserver: MLServer,
+    kserve_predictive_server: KServePredictiveServer,
     rest_client: RESTClient,
     settings: Settings,
     inference_request: InferenceRequest,
 ):
     await rest_client.wait_until_ready()
-    assert mlserver._inference_pool_registry is not None
-    pool = mlserver._inference_pool_registry._default_pool
+    assert kserve_predictive_server._inference_pool_registry is not None
+    pool = kserve_predictive_server._inference_pool_registry._default_pool
     assert pool is not None
-    before = metrics(mlserver)
+    before = metrics(kserve_predictive_server)
     async with AsyncClient(
         base_url=f"http://{settings.host}:{settings.http_port}"
     ) as client:
@@ -76,7 +90,7 @@ async def test_completed_metrics_survive_worker_termination_and_replacement(
         response = await client.post(path, json=inference_request.model_dump())
         assert response.status_code == 200
         assert response.json()["outputs"][0]["data"] == [6]
-        completed = metrics(mlserver)
+        completed = metrics(kserve_predictive_server)
         assert completed[:3] == (before[0] + 1, before[1], before[2] + 1)
         worker = next(iter(pool._workers.values()))
         assert worker.pid is not None
@@ -85,9 +99,9 @@ async def test_completed_metrics_survive_worker_termination_and_replacement(
         # and the registry's automatic replacement and metric-file cleanup.
         worker.kill()
         await asyncio.wait_for(replacement_ready(pool, pid), timeout=15)
-        assert metrics(mlserver) == completed
+        assert metrics(kserve_predictive_server) == completed
         response = await client.post(path, json=inference_request.model_dump())
         assert response.status_code == 200
-        after = metrics(mlserver)
+        after = metrics(kserve_predictive_server)
         assert after[:3] == (completed[0] + 1, completed[1], completed[2] + 1)
         assert after[3] >= completed[3]

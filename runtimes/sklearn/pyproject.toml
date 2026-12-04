@@ -1,20 +1,41 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 [tool.poetry]
-name = "mlserver-sklearn"
-version = "1.7.0.dev0"
-description = "Scikit-Learn runtime for MLServer"
-authors = ["Seldon Technologies Ltd. <hello@seldon.io>"]
+name = "kserve-predictive-server-sklearn"
+version = "0.1.0"
+description = "Scikit-Learn runtime for KServe Predictive Server"
+authors = [
+    "Seldon Technologies Ltd. <hello@seldon.io>",
+    "The KServe Authors",
+]
 license = "Apache-2.0"
 readme = "README.md"
-packages = [{include = "mlserver_sklearn"}]
+packages = [{include = "kserve_predictive_server_sklearn"}]
+include = ["NOTICE"]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.13"
 scikit-learn = "*"
 joblib = "*"
-mlserver = "*"
+kserve-predictive-server = "*"
 
 [tool.poetry.group.dev.dependencies]
-mlserver = {path = "../..", develop = true}
+kserve-predictive-server = {path = "../..", develop = true}
 
 [build-system]
 requires = ["poetry-core"]

@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Tests for opt-in worker-side processing of binary tensor REST requests.
 
 Exercises the same dispatch boundary as ``test_worker.py`` for JSON: the
@@ -24,24 +38,27 @@ import pytest
 from pytest_mock import MockerFixture
 from starlette.requests import Request
 
-from mlserver import ModelSettings, Settings
-from mlserver.errors import ModelNotFound, ModelNotReady
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.model import MLModel
-from mlserver.parallel.errors import WorkerError
-from mlserver.parallel.messages import ModelRequestMessage, ModelResponseMessage
-from mlserver.parallel.model import ParallelModel
-from mlserver.parallel.worker import Worker
-from mlserver.registry import MultiModelRegistry
-from mlserver.rest import worker as raw
-from mlserver.rest.app import create_app
-from mlserver.rest.binary import parse_binary_request
-from mlserver.rest.binary_endpoints import (
+from kserve_predictive_server import ModelSettings, Settings
+from kserve_predictive_server.errors import ModelNotFound, ModelNotReady
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.parallel.messages import (
+    ModelRequestMessage,
+    ModelResponseMessage,
+)
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.rest import worker as raw
+from kserve_predictive_server.rest.app import create_app
+from kserve_predictive_server.rest.binary import parse_binary_request
+from kserve_predictive_server.rest.binary_endpoints import (
     BinaryTensorEndpoints,
     encode_worker_binary_reply,
 )
-from mlserver.rest.worker import RawReply
-from mlserver.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server.rest.worker import RawReply
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
 
 # The sum model sums along axis 1: inputs are [batch, features].
 INPUT_SHAPE = [1, 3]
@@ -293,7 +310,7 @@ class TestWorkerBinaryProcessing:
         """One binary + one JSON output in a single worker reply."""
 
         async def predict(payload: InferenceRequest) -> InferenceResponse:
-            from mlserver.types import ResponseOutput, TensorData
+            from kserve_predictive_server.types import ResponseOutput, TensorData
 
             return InferenceResponse(
                 model_name="sum-model",
@@ -399,7 +416,7 @@ class TestWorkerBinaryProcessing:
         mocker: MockerFixture,
     ):
         """The worker's DataPlane keeps the model context vars."""
-        from mlserver.context import model_name_var, model_version_var
+        from kserve_predictive_server.context import model_name_var, model_version_var
 
         original = sum_model.predict
         contexts = []
@@ -813,7 +830,7 @@ class TestBinaryBatchingEndToEnd:
         model_registry: MultiModelRegistry,
         sum_model: MLModel,
     ):
-        from mlserver.batching.adaptive import AdaptiveBatcher
+        from kserve_predictive_server.batching.adaptive import AdaptiveBatcher
 
         model = await model_registry.get_model("sum-model")
         batcher = AdaptiveBatcher.get_batcher(model)
@@ -1075,7 +1092,7 @@ class TestSettings:
         sum_model: MLModel,
     ):
         """With both opt-ins off, RAW_INFER_METHOD follows the normal path."""
-        from mlserver.parallel.errors import WorkerError
+        from kserve_predictive_server.parallel.errors import WorkerError
 
         settings.rest_worker_json = False
         settings.rest_worker_binary = False

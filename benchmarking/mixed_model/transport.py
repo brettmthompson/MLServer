@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """V2 inference and model-management calls used by the mixed-model benchmark."""
 
 from collections.abc import Sequence
@@ -8,9 +22,9 @@ import aiohttp
 import grpc
 import orjson
 
-from mlserver.grpc import dataplane_pb2 as pb
-from mlserver.grpc.converters import ModelInferRequestConverter
-from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
+from kserve_predictive_server.grpc import dataplane_pb2 as pb
+from kserve_predictive_server.grpc.converters import ModelInferRequestConverter
+from kserve_predictive_server.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
 
 if TYPE_CHECKING:
     from .run import Target

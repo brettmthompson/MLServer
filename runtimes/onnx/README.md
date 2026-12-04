@@ -1,32 +1,48 @@
-# ONNX runtime for MLServer
+<!--
+Copyright 2026 The KServe Authors.
 
-This package provides a MLServer runtime compatible with ONNX models using ONNX Runtime.
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
+# ONNX runtime for KServe Predictive Server
+
+This package provides a KServe Predictive Server runtime compatible with ONNX models using ONNX Runtime.
 
 ## Usage
 
 Install the CPU variant (default):
 
 ```bash
-pip install mlserver mlserver-onnx[cpu]
+pip install kserve-predictive-server kserve-predictive-server-onnx[cpu]
 ```
 
 For GPU acceleration with CUDA:
 
 ```bash
-pip install mlserver mlserver-onnx[cuda]
+pip install kserve-predictive-server kserve-predictive-server-onnx[cuda]
 ```
 
 ```{note}
-The bare `mlserver-onnx` package (without an extra) does not install any
+The bare `kserve-predictive-server-onnx` package (without an extra) does not install any
 ONNX Runtime backend. Always specify `[cpu]` or `[cuda]`.
 ```
 
-For further information on how to use MLServer with ONNX, you can check out
+For further information on how to use KServe Predictive Server with ONNX, you can check out
 this [worked out example](../../docs/examples/onnx/README.md).
 
 ## Model Settings
 
-To serve an ONNX model, configure MLServer with a `model-settings.json` that
+To serve an ONNX model, configure KServe Predictive Server with a `model-settings.json` that
 points to the runtime and the model artifact. The runtime supports standard
 `ModelSettings` fields, plus ONNX-specific configuration under
 `parameters.extra`.
@@ -37,7 +53,7 @@ emphasize-lines: 3-8
 ---
 {
   "name": "my-onnx-model",
-  "implementation": "mlserver_onnx.OnnxModel",
+  "implementation": "kserve_predictive_server_onnx.OnnxModel",
   "parameters": {
     "uri": "./model.onnx",
     "version": "v1.0.0"
@@ -158,7 +174,7 @@ These outputs can be accessed through the standard prediction interface.
 By default, the runtime will only return the first output of the model using the
 name `predict`. However, you are able to control which outputs you want back
 through the `outputs` field of your {class}`InferenceRequest
-<mlserver.types.InferenceRequest>` payload.
+<kserve_predictive_server.types.InferenceRequest>` payload.
 
 For example, to request a specific model output by name, you could define a
 payload such as:
@@ -211,7 +227,7 @@ emphasize-lines: 6-12
 ---
 {
   "name": "my-onnx-model",
-  "implementation": "mlserver_onnx.OnnxModel",
+  "implementation": "kserve_predictive_server_onnx.OnnxModel",
   "parameters": {
     "uri": "./model.onnx",
     "extra": {
@@ -247,7 +263,7 @@ replay, omit `run_options` or set it to `{}`.
 Use the CUDA-enabled Docker image or install the GPU extra:
 
 ```bash
-pip install mlserver mlserver-onnx[cuda]
+pip install kserve-predictive-server kserve-predictive-server-onnx[cuda]
 ```
 
 Then configure `CUDAExecutionProvider` in your model settings:
@@ -255,7 +271,7 @@ Then configure `CUDAExecutionProvider` in your model settings:
 ```{code-block} json
 {
   "name": "my-onnx-model",
-  "implementation": "mlserver_onnx.OnnxModel",
+  "implementation": "kserve_predictive_server_onnx.OnnxModel",
   "parameters": {
     "uri": "./model.onnx",
     "extra": {
@@ -271,7 +287,7 @@ in that case. The runtime logs a warning if a requested provider is missing
 from the loaded session.
 
 The CUDA Docker images set the environment variable
-`MLSERVER_MODEL_ONNX_PROVIDERS='["CUDAExecutionProvider","CPUExecutionProvider"]'`
+`KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_PROVIDERS='["CUDAExecutionProvider","CPUExecutionProvider"]'`
 by default, so no model-settings change is needed when using the pre-built image.
 
 ### Execution profiles
@@ -293,8 +309,8 @@ well-formed but unavailable ordinal can result in a CPU session. Malformed
 CUDA ordinals, invalid `enable_cuda_graph` values (including `null`), and
 conflicting device or graph selections in repeated CUDA entries fail loading.
 ONNX Runtime uses the first entry for a provider.
-MLServer rejects explicit graph-setting conflicts before configuring blocking
-synchronization. If the first CUDA entry relies on a default, MLServer checks
+KServe Predictive Server rejects explicit graph-setting conflicts before configuring blocking
+synchronization. If the first CUDA entry relies on a default, KServe Predictive Server checks
 a later explicit graph request against the effective setting during loading.
 
 For a mixed profile, list CUDA and CPU in priority order, identify the operators
@@ -323,7 +339,7 @@ parallelism:
 ```{code-block} json
 {
   "name": "my-onnx-model",
-  "implementation": "mlserver_onnx.OnnxModel",
+  "implementation": "kserve_predictive_server_onnx.OnnxModel",
   "parameters": {
     "uri": "./model.onnx",
     "extra": {
@@ -348,15 +364,15 @@ Two model settings under `parameters.extra` control CUDA execution:
 
 | Setting | Default | Environment variable |
 | --- | --- | --- |
-| `cuda_graph` | `false` | `MLSERVER_MODEL_ONNX_CUDA_GRAPH` |
-| `cuda_blocking_sync` | `false` | `MLSERVER_MODEL_ONNX_CUDA_BLOCKING_SYNC` |
+| `cuda_graph` | `false` | `KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_GRAPH` |
+| `cuda_blocking_sync` | `false` | `KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_BLOCKING_SYNC` |
 
 For example, enable both in `model-settings.json`:
 
 ```json
 {
   "name": "my-onnx-model",
-  "implementation": "mlserver_onnx.OnnxModel",
+  "implementation": "kserve_predictive_server_onnx.OnnxModel",
   "max_batch_size": 0,
   "max_batch_time": 0,
   "parameters": {
@@ -377,7 +393,7 @@ serving environment. Blocking waits locate `libcudart` through the
 require `CUDAExecutionProvider` to be first and active; model loading fails if
 those requirements are not met. Model values in `parameters.extra` override
 the corresponding environment variables. For example,
-`MLSERVER_MODEL_ONNX_CUDA_GRAPH=true` enables replay for ONNX models unless
+`KSERVE_PREDICTIVE_SERVER_MODEL_ONNX_CUDA_GRAPH=true` enables replay for ONNX models unless
 overridden in their model settings.
 
 Set `cuda_graph: true` to require graph replay. To allow CPU fallback, you
@@ -387,7 +403,7 @@ the same replay path. If CUDA is unavailable, the provider-only form follows
 the session's CPU fallback policy. If both graph settings are explicit, they
 must agree.
 
-MLServer captures and replays GPU execution using persistent device buffers
+KServe Predictive Server captures and replays GPU execution using persistent device buffers
 to reduce host launch work. This path requires exactly one fixed-shape FP32
 input and fixed-shape FP32 outputs. Requests must supply contiguous FP32 input
 matching the model shape, and custom `run_options` are unsupported. The example
@@ -537,6 +553,6 @@ Log severity levels:
 If you encounter issues:
 1. Check the [ONNX Runtime documentation](https://onnxruntime.ai/docs/)
 2. Verify your model with `onnx.checker`
-3. Review MLServer logs for detailed error messages
-4. Open an issue on [GitHub](https://github.com/opendatahub-io/MLServer)
+3. Review KServe Predictive Server logs for detailed error messages
+4. Open an issue on [GitHub](https://github.com/kserve/predictive-server)
 

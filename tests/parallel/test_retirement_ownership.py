@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Failure composition must preserve responses and native retirement owners."""
 
 import asyncio
@@ -6,11 +20,11 @@ import signal
 
 import pytest
 
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.registry import InferencePoolRegistry
-from mlserver.parallel.worker import Worker
-from mlserver.parallel.messages import ModelRequestMessage
-from mlserver.parallel.errors import WorkerStop
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.registry import InferencePoolRegistry
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.parallel.messages import ModelRequestMessage
+from kserve_predictive_server.parallel.errors import WorkerStop
 
 from tests.fixtures import SumModel
 from .test_lifecycle_recovery import wait_until
@@ -39,7 +53,9 @@ async def test_sigchld_revocation_error_preserves_native_and_response_owners(
     pytest.importorskip("zmq")
     settings.parallel_inference_transport = "zmq"
     settings.parallel_workers = 2
-    monkeypatch.setattr("mlserver.parallel.pool.random.uniform", lambda *_: 0)
+    monkeypatch.setattr(
+        "kserve_predictive_server.parallel.pool.random.uniform", lambda *_: 0
+    )
     registry = InferencePoolRegistry(settings)
     pool = None
     future = None
@@ -210,7 +226,7 @@ async def test_revocation_failure_settles_actual_dispatched_request(
         assert (
             request in done
         ), "real dispatched request still waiting after confirmed worker exit"
-        from mlserver.parallel.errors import WorkerStop
+        from kserve_predictive_server.parallel.errors import WorkerStop
 
         with pytest.raises(WorkerStop):
             request.result()

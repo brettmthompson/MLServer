@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 import json
 from multiprocessing.reduction import ForkingPickler
@@ -14,19 +28,22 @@ import pytest
 from pytest_mock import MockerFixture
 from starlette.requests import Request
 
-from mlserver import ModelSettings, Settings
-from mlserver.context import model_name_var, model_version_var
-from mlserver.errors import ModelNotFound, ModelNotReady
-from mlserver.handlers import DataPlane
-from mlserver.model import MLModel
-from mlserver.parallel.errors import WorkerError
-from mlserver.parallel.messages import ModelRequestMessage, ModelResponseMessage
-from mlserver.parallel.model import ParallelModel
-from mlserver.parallel.worker import Worker
-from mlserver.registry import MultiModelRegistry
-from mlserver.rest.app import APIRoute
-from mlserver.rest import worker as raw
-from mlserver.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server import ModelSettings, Settings
+from kserve_predictive_server.context import model_name_var, model_version_var
+from kserve_predictive_server.errors import ModelNotFound, ModelNotReady
+from kserve_predictive_server.handlers import DataPlane
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.errors import WorkerError
+from kserve_predictive_server.parallel.messages import (
+    ModelRequestMessage,
+    ModelResponseMessage,
+)
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.rest.app import APIRoute
+from kserve_predictive_server.rest import worker as raw
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
 
 
 @pytest.fixture

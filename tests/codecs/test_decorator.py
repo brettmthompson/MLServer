@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import numpy as np
 import pandas as pd
@@ -5,20 +22,20 @@ import pandas as pd
 from typing import Any
 from collections.abc import Callable
 
-from mlserver.types import (
+from kserve_predictive_server.types import (
     InferenceRequest,
     InferenceResponse,
     RequestInput,
     ResponseOutput,
     Parameters,
 )
-from mlserver.codecs.base import InputCodec
-from mlserver.codecs.utils import Codec
-from mlserver.codecs.decorator import SignatureCodec, _as_list
-from mlserver.codecs.errors import InputsNotFound, OutputNotFound
-from mlserver.codecs.numpy import NumpyCodec, NumpyRequestCodec
-from mlserver.codecs.string import StringCodec
-from mlserver.codecs.pandas import PandasCodec
+from kserve_predictive_server.codecs.base import InputCodec
+from kserve_predictive_server.codecs.utils import Codec
+from kserve_predictive_server.codecs.decorator import SignatureCodec, _as_list
+from kserve_predictive_server.codecs.errors import InputsNotFound, OutputNotFound
+from kserve_predictive_server.codecs.numpy import NumpyCodec, NumpyRequestCodec
+from kserve_predictive_server.codecs.string import StringCodec
+from kserve_predictive_server.codecs.pandas import PandasCodec
 
 from ..fixtures import SimpleModel
 

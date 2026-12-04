@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 """Body-read errors must retain FastAPI's response on every model path."""
 
 from collections.abc import Callable, Generator
@@ -8,10 +22,10 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 import pytest
 
-from mlserver.handlers import DataPlane, ModelRepositoryHandlers
-from mlserver.model import MLModel
-from mlserver.parallel.model import ParallelModel
-from mlserver.rest.app import create_app
+from kserve_predictive_server.handlers import DataPlane, ModelRepositoryHandlers
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.rest.app import create_app
 
 AppFactory = Callable[[bool], FastAPI]
 

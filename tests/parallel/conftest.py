@@ -1,20 +1,40 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 import pytest
 
 from collections.abc import AsyncGenerator
 from multiprocessing import Queue
 
-from mlserver.settings import Settings, ModelSettings, ModelParameters
-from mlserver.types import InferenceRequest
-from mlserver.utils import generate_uuid
-from mlserver.model import MLModel
-from mlserver.env import Environment
-from mlserver.parallel.dispatcher import Dispatcher
-from mlserver.parallel.model import ModelMethods
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.worker import Worker
-from mlserver.parallel.utils import configure_inference_pool, cancel_task
-from mlserver.parallel.messages import (
+from kserve_predictive_server.settings import Settings, ModelSettings, ModelParameters
+from kserve_predictive_server.types import InferenceRequest
+from kserve_predictive_server.utils import generate_uuid
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.env import Environment
+from kserve_predictive_server.parallel.dispatcher import Dispatcher
+from kserve_predictive_server.parallel.model import ModelMethods
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.worker import Worker
+from kserve_predictive_server.parallel.utils import (
+    configure_inference_pool,
+    cancel_task,
+)
+from kserve_predictive_server.parallel.messages import (
     ModelUpdateMessage,
     ModelUpdateType,
     ModelRequestMessage,
@@ -180,7 +200,7 @@ def existing_env_model_settings(
     development_mode, env_tarball: str, tmp_path
 ) -> ModelSettings:
     """Model settings with environment_path (requires DEVELOPMENT mode)."""
-    from mlserver.env import _extract_env
+    from kserve_predictive_server.env import _extract_env
 
     env_path = str(tmp_path)
     _extract_env(env_tarball, env_path)

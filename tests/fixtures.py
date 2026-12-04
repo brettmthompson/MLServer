@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 import os
 import random
@@ -19,16 +36,16 @@ except ImportError:
 
 from collections.abc import AsyncIterator
 
-from mlserver import MLModel
-from mlserver.types import (
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import (
     InferenceRequest,
     InferenceResponse,
     ResponseOutput,
     Parameters,
 )
-from mlserver.codecs import NumpyCodec, decode_args, StringCodec
-from mlserver.handlers.custom import custom_handler
-from mlserver.errors import MLServerError
+from kserve_predictive_server.codecs import NumpyCodec, decode_args, StringCodec
+from kserve_predictive_server.handlers.custom import custom_handler
+from kserve_predictive_server.errors import KServePredictiveServerError
 
 
 class SumModel(MLModel):
@@ -127,7 +144,7 @@ class ErrorModel(MLModel):
 
             load_error = getattr(self._settings.parameters, "load_error", False)
             if load_error:
-                raise MLServerError(self.error_message)
+                raise KServePredictiveServerError(self.error_message)
 
             if getattr(self._settings.parameters, "load_timeout", False):
                 raise TimeoutError("runtime artifact read timed out")
@@ -144,7 +161,7 @@ class ErrorModel(MLModel):
         if self._settings.parameters:
             unload_error = getattr(self._settings.parameters, "unload_error", False)
             if unload_error:
-                raise MLServerError(self.error_message)
+                raise KServePredictiveServerError(self.error_message)
 
             unload_returns_false = getattr(
                 self._settings.parameters, "unload_returns_false", False
@@ -155,7 +172,7 @@ class ErrorModel(MLModel):
         return True
 
     async def predict(self, payload: InferenceRequest) -> InferenceResponse:
-        raise MLServerError(self.error_message)
+        raise KServePredictiveServerError(self.error_message)
 
 
 class SimpleModel(MLModel):

@@ -1,10 +1,27 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import pytest
 import sys
 import os
 import shutil
 import gc
 
-from mlserver.env import Environment, compute_hash_of_file
+from kserve_predictive_server.env import Environment, compute_hash_of_file
 
 
 @pytest.fixture
@@ -126,7 +143,7 @@ def test_failed_close_retains_directory_owner(tmp_path, monkeypatch):
         raise OSError("cannot remove environment yet")
 
     with monkeypatch.context() as patch:
-        patch.setattr("mlserver.env.shutil.rmtree", fail)
+        patch.setattr("kserve_predictive_server.env.shutil.rmtree", fail)
         with pytest.raises(OSError, match="cannot remove"):
             env.close()
     assert path.exists()
@@ -165,7 +182,7 @@ def test_missing_child_during_release_keeps_directory_owned(tmp_path, monkeypatc
         raise FileNotFoundError("a nested entry disappeared")
 
     with monkeypatch.context() as patch:
-        patch.setattr("mlserver.env.shutil.rmtree", fail)
+        patch.setattr("kserve_predictive_server.env.shutil.rmtree", fail)
         with pytest.raises(FileNotFoundError, match="nested entry"):
             env.close()
     assert path.exists()

@@ -1,41 +1,60 @@
+<!--
+Copyright Seldon Technologies Ltd.
+Copyright 2026 The KServe Authors.
+
+Modified from MLServer by The KServe Authors in 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+
 # Custom Inference Runtimes
 
 There may be cases where the [inference runtimes](./index) offered
-out-of-the-box by MLServer may not be enough, or where you may need **extra
-custom functionality** which is not included in MLServer (e.g. custom codecs).
-To cover these cases, MLServer lets you create custom runtimes very easily.
+out-of-the-box by KServe Predictive Server may not be enough, or where you may need **extra
+custom functionality** which is not included in KServe Predictive Server (e.g. custom codecs).
+To cover these cases, KServe Predictive Server lets you create custom runtimes very easily.
 
 This page covers some of the bigger points that need to be taken into account
-when extending MLServer.
+when extending KServe Predictive Server.
 You can also see this [end-to-end example](../examples/custom/README) which
 walks through the process of writing a custom runtime.
 
 ## Writing a custom inference runtime
 
-MLServer is designed as an easy-to-extend framework, encouraging users to write
+KServe Predictive Server is designed as an easy-to-extend framework, encouraging users to write
 their own custom runtimes easily.
-The starting point for this is the {class}`MLModel <mlserver.MLModel>`
+The starting point for this is the {class}`MLModel <kserve_predictive_server.MLModel>`
 abstract class, whose main methods are:
 
-- {func}`load() <mlserver.MLModel.load>`:
+- {func}`load() <kserve_predictive_server.MLModel.load>`:
   Responsible for loading any artifacts related to a model (e.g. model
   weights, pickle files, etc.).
-- {func}`unload() <mlserver.MLModel.unload>`:
+- {func}`unload() <kserve_predictive_server.MLModel.unload>`:
   Responsible for unloading the model, freeing any resources (e.g. GPU memory,
   etc.).
-- {func}`predict() <mlserver.MLModel.predict>`:
+- {func}`predict() <kserve_predictive_server.MLModel.predict>`:
   Responsible for using a model to perform inference on an incoming data point.
 
 Therefore, the _"one-line version"_ of how to write a custom runtime is to
-write a custom class extending from {class}`MLModel <mlserver.MLModel>`,
+write a custom class extending from {class}`MLModel <kserve_predictive_server.MLModel>`,
 and then overriding those methods with your custom logic.
 
 ```{code-block} python
 ---
 emphasize-lines: 7-8, 12-13
 ---
-from mlserver import MLModel
-from mlserver.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
 
 class MyCustomRuntime(MLModel):
 
@@ -51,26 +70,26 @@ class MyCustomRuntime(MLModel):
 
 ### Simplified interface
 
-MLServer exposes an alternative _"simplified" interface_ which can be used to
+KServe Predictive Server exposes an alternative _"simplified" interface_ which can be used to
 write custom runtimes.
 This interface can be enabled by decorating your `predict()` method with the
-`mlserver.codecs.decode_args` decorator.
+`kserve_predictive_server.codecs.decode_args` decorator.
 This will let you specify in the method signature both how you want your
 request payload to be decoded and how to encode the response back.
 
-Based on the information provided in the method signature, MLServer will
+Based on the information provided in the method signature, KServe Predictive Server will
 automatically decode the request payload into the different inputs specified as
 keyword arguments.
-Under the hood, this is implemented through [MLServer's codecs and content types
+Under the hood, this is implemented through [KServe Predictive Server's codecs and content types
 system](./content-type.md).
 
 ```{note}
-MLServer's _"simplified" interface_ aims to cover use cases where encoding /
-decoding can be done through one of the codecs built-in into the MLServer
+KServe Predictive Server's _"simplified" interface_ aims to cover use cases where encoding /
+decoding can be done through one of the codecs built-in into the KServe Predictive Server
 package.
 However, there are instances where this may not be enough (e.g. variable number
 of inputs, variable content types, etc.).
-For these types of cases, please use MLServer's [_"advanced"
+For these types of cases, please use KServe Predictive Server's [_"advanced"
 interface_](#writing-a-custom-inference-runtime), where you will have full
 control over the full encoding / decoding process.
 ```
@@ -83,15 +102,15 @@ As an example of the above, let's assume a model which
     questions.
 - Returns a Numpy array with some predictions as the output.
 
-Leveraging MLServer's simplified notation, we can represent the above as the
+Leveraging KServe Predictive Server's simplified notation, we can represent the above as the
 following custom runtime:
 
 ```{code-block} python
 ---
 emphasize-lines: 2-3, 12-13
 ---
-from mlserver import MLModel
-from mlserver.codecs import decode_args
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.codecs import decode_args
 from typing import List
 
 class MyCustomRuntime(MLModel):
@@ -119,14 +138,14 @@ Note that, the method signature of our `predict` method now specifies:
 
 ```{note}
 The `headers` field within the `parameters` section of the request / response
-is managed by MLServer.
+is managed by KServe Predictive Server.
 Therefore, incoming payloads where this field has been explicitly modified will
 be overriden.
 ```
 
 There are occasions where custom logic must be made conditional to extra
 information sent by the client outside of the payload.
-To allow for these use cases, MLServer will map all incoming HTTP headers (in
+To allow for these use cases, KServe Predictive Server will map all incoming HTTP headers (in
 the case of REST) or metadata (in the case of gRPC) into the `headers` field of
 the `parameters` object within the `InferenceRequest` instance.
 
@@ -134,8 +153,8 @@ the `parameters` object within the `InferenceRequest` instance.
 ---
 emphasize-lines: 9-11
 ---
-from mlserver import MLModel
-from mlserver.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
 
 class CustomHeadersRuntime(MLModel):
 
@@ -156,8 +175,8 @@ case of gRPC), you can append any values to the `headers` field within the
 ---
 emphasize-lines: 13
 ---
-from mlserver import MLModel
-from mlserver.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server import MLModel
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
 
 class CustomHeadersRuntime(MLModel):
 
@@ -172,15 +191,15 @@ class CustomHeadersRuntime(MLModel):
     )
 ```
 
-## Loading a custom MLServer runtime
+## Loading a custom KServe Predictive Server runtime
 
-MLServer supports two modes for loading custom runtimes, depending on the
+KServe Predictive Server supports two modes for loading custom runtimes, depending on the
 runtime security configuration:
 
 ### PRODUCTION Mode (Production)
 
 When a trusted runtimes allowlist file exists (typically in production images),
-MLServer operates in PRODUCTION mode. In this mode, custom runtimes must be
+KServe Predictive Server operates in PRODUCTION mode. In this mode, custom runtimes must be
 explicitly allowlisted and properly packaged into the image.
 
 ```{warning}
@@ -191,13 +210,13 @@ in that allowlist are rejected at load time.
 
 ### DEVELOPMENT Mode (Development)
 
-When no trusted runtimes allowlist file exists, MLServer operates in DEVELOPMENT
+When no trusted runtimes allowlist file exists, KServe Predictive Server operates in DEVELOPMENT
 mode. This mode is designed for local development and provides maximum convenience
 by supporting dynamic runtime loading directly from model folders.
 
 ```{note}
 In DEVELOPMENT mode, you can simply place your custom runtime code (e.g.,
-`my_runtime.py`) next to your `model-settings.json` file, and MLServer will
+`my_runtime.py`) next to your `model-settings.json` file, and KServe Predictive Server will
 automatically discover and load it. No packaging or installation required!
 ```
 
@@ -217,8 +236,8 @@ models/
       ├── my_runtime.py        # Your custom runtime code
       └── model.pkl
 
-# Start MLServer in development mode (no allowlist file)
-mlserver start models/
+# Start KServe Predictive Server in development mode (no allowlist file)
+kserve-predictive-server start models/
 # Automatically loads my_runtime.py from model folder!
 ```
 
@@ -227,7 +246,7 @@ packaging workflow.
 
 ### Verifying runtime allowlist configuration
 
-You can verify which runtimes are allowed in your running MLServer instance by
+You can verify which runtimes are allowed in your running KServe Predictive Server instance by
 querying the `/v2/runtimes` endpoint (REST) or `RuntimeSecurity` RPC (gRPC).
 This is useful for debugging allowlist issues or confirming your custom runtime
 was properly registered during image build.
@@ -246,7 +265,7 @@ The recommended workflow is to package your runtime code in the image and
 declare each custom runtime with both `--allow-runtime` and a matching
 `--runtime-path` during image build.
 
-When running `mlserver build`, use an isolated and trusted build workspace.
+When running `kserve-predictive-server build`, use an isolated and trusted build workspace.
 Runtime-path validation catches misconfigurations early, but does not prevent
 concurrent modifications. Ensure files are not modified during the build by
 enforcing isolation via filesystem permissions or process controls.
@@ -283,8 +302,8 @@ Note that, from the example above, we are assuming that:
 ### Loading a custom Python environment
 
 More often that not, your custom runtimes will depend on external 3rd party
-dependencies which are not included within the main MLServer package.
-In these cases, to load your custom runtime, MLServer will need access to these
+dependencies which are not included within the main KServe Predictive Server package.
+In these cases, to load your custom runtime, KServe Predictive Server will need access to these
 dependencies.
 
 It is possible to load this custom set of dependencies by providing them
@@ -308,10 +327,10 @@ To load a custom environment, [parallel inference](./parallel-inference)
 ```
 
 ```{warning}
-The main MLServer process communicates with workers in custom environments via
+The main KServe Predictive Server process communicates with workers in custom environments via
 [`multiprocessing.Queue`](https://docs.python.org/3/library/multiprocessing.html#multiprocessing.Queue)
 using pickled objects. Custom environments therefore **must** use the same
-version of MLServer and a compatible version of Python with the same [default
+version of KServe Predictive Server and a compatible version of Python with the same [default
 pickle protocol](https://docs.python.org/3/library/pickle.html#pickle.DEFAULT_PROTOCOL)
 as the main process. Consult the tables below for environment compatibility.
 ```
@@ -327,7 +346,7 @@ as the main process. Consult the tables below for environment compatibility.
 | 3.11                          | 🟢   | 🟢   |
 | 3.12                          | 🟢   | 🟢   |
 
-If we take the [previous example](#loading-a-custom-mlserver-runtime) above as
+If we take the [previous example](#loading-a-custom-kserve-predictive-server-runtime) above as
 a reference, we could extend it to include our custom environment as:
 
 ```bash
@@ -375,14 +394,14 @@ emphasize-lines: 5
 }
 ```
 
-## Building a custom MLServer image
+## Building a custom KServe Predictive Server image
 
 ```{note}
-The `mlserver build` command expects that a Docker runtime is available and
+The `kserve-predictive-server build` command expects that a Docker runtime is available and
 running in the background.
 ```
 
-MLServer offers built-in utilities to help you build a custom MLServer image.
+KServe Predictive Server offers built-in utilities to help you build a custom KServe Predictive Server image.
 This image can contain any custom code (including custom inference runtimes),
 as well as any custom environment, provided either through a [Conda environment
 file](https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html)
@@ -399,7 +418,7 @@ runtimes can be loaded at runtime.
 
 ```bash
 # Build with specific custom runtimes allowlisted
-mlserver build . -t my-custom-server \
+kserve-predictive-server build . -t my-custom-server \
   --allow-runtime models.MyCustomRuntime \
   --runtime-path models.py
 ```
@@ -413,9 +432,14 @@ mlserver build . -t my-custom-server \
 
 Build an image that allows any runtime to be loaded dynamically at runtime.
 
+The CLI uses the `-slim` image as its custom-image base. That base contains
+the core server and build helpers, but no shipped runtimes or trusted-runtime
+allowlist. It is intended for building and testing derived images, not for
+direct production deployment.
+
 ```bash
 # Build a development image (no allowlist)
-mlserver build . -t my-dev-server --dev
+kserve-predictive-server build . -t my-dev-server --dev
 ```
 
 - No trusted runtimes allowlist is created
@@ -432,9 +456,9 @@ The `--dev` flag is mutually exclusive with `--allow-runtime` and
 
 | Build Command | Mode | Custom Runtime Loading | Production Use |
 |--------------|------|----------------------|----------------|
-| `mlserver build . -t image` | PRODUCTION | Built-in runtimes only | ✅ Yes |
-| `mlserver build . -t image --allow-runtime X --runtime-path x.py` | PRODUCTION | Built-in + allowlisted custom | ✅ Yes |
-| `mlserver build . -t image --dev` | DEVELOPMENT | Any runtime (dynamic) | ❌ No |
+| `kserve-predictive-server build . -t image` | PRODUCTION | No runtimes allowed | ✅ Yes |
+| `kserve-predictive-server build . -t image --allow-runtime X --runtime-path x.py` | PRODUCTION | Only explicitly allowlisted runtimes | ✅ Yes |
+| `kserve-predictive-server build . -t image --dev` | DEVELOPMENT | Any runtime (dynamic) | ❌ No |
 
 ### Building with Custom Runtimes (PRODUCTION Mode)
 
@@ -457,7 +481,7 @@ When using a directory path, it must be an importable Python package containing
 ```
 
 ```bash
-mlserver build . -t my-custom-server \
+kserve-predictive-server build . -t my-custom-server \
   --allow-runtime models.MyCustomRuntime \
   --runtime-path models.py
 ```
@@ -473,15 +497,15 @@ The output will be a Docker image named `my-custom-server`, ready to be used.
 
 ### Custom Environment
 
-The [`mlserver build`](../reference/cli) subcommand will search for any Conda
+The [`kserve-predictive-server build`](../reference/cli) subcommand will search for any Conda
 environment file (i.e. named either as `environment.yaml` or `conda.yaml`) and
 / or any `requirements.txt` present in your root folder.
-These can be used to tell MLServer what Python environment is required in the
+These can be used to tell KServe Predictive Server what Python environment is required in the
 final Docker image.
 
 ```{note}
-The environment built by the `mlserver build` will be global to the whole
-MLServer image (i.e. every loaded model will, by default, use that custom
+The environment built by the `kserve-predictive-server build` will be global to the whole
+KServe Predictive Server image (i.e. every loaded model will, by default, use that custom
 environment).
 For Multi-Model Serving scenarios, it may be better to use [per-model custom
 environments](#loading-a-custom-python-environment) instead - which will allow
@@ -490,7 +514,7 @@ you to run multiple custom environments at the same time.
 
 ### Default Settings
 
-The `mlserver build` subcommand will treat any
+The `kserve-predictive-server build` subcommand will treat any
 [`settings.json`](../reference/settings) or
 [`model-settings.json`](../reference/model-settings) files present on your root
 folder as the default settings that must be set in your final image.
@@ -505,7 +529,7 @@ or model-specific `model-settings.json`.
 
 ### Custom Dockerfile
 
-Out-of-the-box, the `mlserver build` subcommand leverages a default
+Out-of-the-box, the `kserve-predictive-server build` subcommand leverages a default
 `Dockerfile` which takes into account a number of requirements, like
 
 - Supporting arbitrary user IDs.
@@ -520,14 +544,14 @@ using other _"Docker-less"_ tools, like
 [Kaniko](https://github.com/GoogleContainerTools/kaniko) or
 [Buildah](https://buildah.io/)).
 
-To account for these cases, MLServer also includes a [`mlserver
+To account for these cases, KServe Predictive Server also includes a [`kserve_predictive_server
 dockerfile`](../reference/cli) subcommand which will just generate a
 `Dockerfile` (and optionally a `.dockerignore` file) exactly like the one used
-by the `mlserver build` command.
+by the `kserve-predictive-server build` command.
 This `Dockerfile` can then be customised according to your needs.
 
 ```{note}
-The `mlserver dockerfile` command supports the same build modes as `mlserver build`:
+The `kserve_predictive_server dockerfile` command supports the same build modes as `kserve-predictive-server build`:
 
 - **PRODUCTION mode:** Use `--allow-runtime` and `--runtime-path` to generate a
   Dockerfile with a trusted runtimes allowlist

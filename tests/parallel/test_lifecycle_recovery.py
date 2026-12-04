@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 from copy import deepcopy
 from pathlib import Path
@@ -5,20 +19,23 @@ import os
 
 import pytest
 
-from mlserver.handlers.dataplane import DataPlane
-from mlserver.errors import ModelLoadError, ModelNotFound
-from mlserver.handlers.model_repository import ModelRepositoryHandlers
-from mlserver.parallel.errors import NoWorkersAvailable, WorkerError
-from mlserver.parallel.dispatcher import Dispatcher, DispatchUpdateSettlement
-from mlserver.parallel.pool import InferencePool
-from mlserver.parallel.messages import (
+from kserve_predictive_server.handlers.dataplane import DataPlane
+from kserve_predictive_server.errors import ModelLoadError, ModelNotFound
+from kserve_predictive_server.handlers.model_repository import ModelRepositoryHandlers
+from kserve_predictive_server.parallel.errors import NoWorkersAvailable, WorkerError
+from kserve_predictive_server.parallel.dispatcher import (
+    Dispatcher,
+    DispatchUpdateSettlement,
+)
+from kserve_predictive_server.parallel.pool import InferencePool
+from kserve_predictive_server.parallel.messages import (
     ModelLoadSettlementMessage,
     ModelRequestMessage,
     ModelUpdateType,
 )
-from mlserver.registry import MultiModelRegistry
-from mlserver.settings import ModelSettings, ModelParameters
-from mlserver.types import RepositoryIndexRequest, State
+from kserve_predictive_server.registry import MultiModelRegistry
+from kserve_predictive_server.settings import ModelSettings, ModelParameters
+from kserve_predictive_server.types import RepositoryIndexRequest, State
 from tests.fixtures import ErrorModel
 from tests.utils import wait_for_event_or_task
 
@@ -966,7 +983,7 @@ async def test_environment_extraction_retains_ownership(
     # partial work or starting a duplicate.
     # Method: Hold a controlled from_tarball coroutine with events, cancel the first
     # waiter and count calls when the second completes.
-    from mlserver.env import Environment
+    from kserve_predictive_server.env import Environment
 
     registry = inference_pool_registry
     entered, release = asyncio.Event(), asyncio.Event()
@@ -1013,7 +1030,7 @@ async def test_incomplete_extraction_is_not_reused_after_owner_exit(
     registry = inference_pool_registry
     directory = Path(registry._get_env_path("incomplete"))
     directory.mkdir()
-    (directory / ".mlserver-extraction-incomplete").touch()
+    (directory / ".kserve-predictive-server-extraction-incomplete").touch()
     with pytest.raises(RuntimeError, match="incomplete extraction"):
         await registry._extract_tarball("incomplete", "unused")
 

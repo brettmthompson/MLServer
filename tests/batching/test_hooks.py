@@ -1,3 +1,20 @@
+# Copyright Seldon Technologies Ltd.
+# Copyright 2026 The KServe Authors.
+#
+# Modified from MLServer by The KServe Authors in 2026.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 from collections.abc import AsyncIterator
 from copy import deepcopy
@@ -6,11 +23,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mlserver.model import MLModel
-from mlserver.parallel.model import ParallelModel
-from mlserver.types import InferenceRequest, InferenceResponse
-from mlserver.batching.hooks import load_batching, unload_batching
-from mlserver.batching.adaptive import AdaptiveBatcher
+from kserve_predictive_server.model import MLModel
+from kserve_predictive_server.parallel.model import ParallelModel
+from kserve_predictive_server.types import InferenceRequest, InferenceResponse
+from kserve_predictive_server.batching.hooks import load_batching, unload_batching
+from kserve_predictive_server.batching.adaptive import AdaptiveBatcher
 
 
 async def test_batching_predict(
@@ -210,7 +227,10 @@ async def test_load_batching_for_parallel_model(sum_model: MLModel):
 
 
 async def test_parallel_registry_batches_per_model_and_maps_responses(
-    mlserver, sum_model_settings, inference_request: InferenceRequest, mocker
+    kserve_predictive_server,
+    sum_model_settings,
+    inference_request: InferenceRequest,
+    mocker,
 ):
     """The server registry batches requests before dispatching them to workers."""
     settings_by_model = []
@@ -225,7 +245,7 @@ async def test_parallel_registry_batches_per_model_and_maps_responses(
 
     try:
         for settings in settings_by_model:
-            models.append(await mlserver._model_registry.load(settings))
+            models.append(await kserve_predictive_server._model_registry.load(settings))
 
         batchers = [AdaptiveBatcher.get_batcher(model) for model in models]
         assert all(batchers)
@@ -298,4 +318,4 @@ async def test_parallel_registry_batches_per_model_and_maps_responses(
             assert merged_request.inputs[0].shape == [3, 3]
     finally:
         for model in models:
-            await mlserver._model_registry.unload(model.name)
+            await kserve_predictive_server._model_registry.unload(model.name)

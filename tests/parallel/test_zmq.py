@@ -1,3 +1,17 @@
+# Copyright 2026 The KServe Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 import asyncio
 from collections.abc import Iterator
 from multiprocessing.reduction import ForkingPickler
@@ -9,13 +23,13 @@ import numpy as np
 import pytest
 
 zmq = pytest.importorskip("zmq")
-from mlserver.parallel import zmq as transport  # noqa: E402
-from mlserver.parallel.errors import WorkerError  # noqa: E402
-from mlserver.parallel.messages import (  # noqa: E402
+from kserve_predictive_server.parallel import zmq as transport  # noqa: E402
+from kserve_predictive_server.parallel.errors import WorkerError  # noqa: E402
+from kserve_predictive_server.parallel.messages import (  # noqa: E402
     ModelRequestMessage,
     ModelResponseMessage,
 )
-from mlserver.parallel.worker import Worker  # noqa: E402
+from kserve_predictive_server.parallel.worker import Worker  # noqa: E402
 
 
 @pytest.fixture
@@ -65,7 +79,7 @@ async def test_failed_socket_retirement_keeps_owner_and_attempts_other_sockets(
         assert observed.value is cleanup
         assert parent._requests[workers[0]] is sockets[0]
         assert not sockets[0].closed
-        from mlserver.parallel.errors import WorkerStop
+        from kserve_predictive_server.parallel.errors import WorkerStop
 
         with pytest.raises(WorkerStop):
             await parent.send(workers[0], request_message())
