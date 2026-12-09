@@ -23,6 +23,8 @@ class MLServer:
         self._settings = settings
         self._live: bool = False
         self._stop_task: asyncio.Task | None = None
+        self._shutdown_deadline: float | None = None
+        self._shutdown_complete = False
         self._startup_model_tasks: list[asyncio.Task] = []
         self._server_tasks: list[asyncio.Task] = []
         self._add_signal_handlers()
@@ -117,6 +119,9 @@ class MLServer:
             logger.info("Server already running...")
             return
         self._live = True
+        self._shutdown_deadline = None
+        self._shutdown_complete = False
+        self._model_registry._admission.closed = False
 
         try:
             log_runtime_security_mode()
@@ -217,26 +222,53 @@ class MLServer:
             )
 
     async def stop(self, sig: int | None = None):
-        """Request shutdown, cancelling startup if it is still running."""
+        """Close admission, drain accepted inference, and stop server resources.
+
+        Startup loads receive cancellation and remain owned until they settle.
+        """
+        if self._shutdown_complete:
+            return
         self._live = False
         if self._stop_task is not None:
             logger.info("Server shutdown already in progress...")
             return
         try:
             self._stop_task = asyncio.current_task()
+            admission = self._model_registry._admission
+            admission.closed = True
+            if self._shutdown_deadline is None:
+                loop = asyncio.get_running_loop()
+                self._shutdown_deadline = (
+                    loop.time() + self._settings.shutdown_drain_timeout
+                )
             # Cancel startup model load tasks
-            for model_task in self._startup_model_tasks:
+            startup_tasks = tuple(self._startup_model_tasks)
+            for model_task in startup_tasks:
                 if not model_task.done():
                     model_task.cancel()
-            await asyncio.gather(*self._startup_model_tasks, return_exceptions=True)
 
+            cleanup_succeeded = False
             try:
+                try:
+                    async with asyncio.timeout_at(self._shutdown_deadline):
+                        await admission.shutdown()
+                except TimeoutError:
+                    logger.warning(
+                        "Inference drain timed out during shutdown. "
+                        "Proceeding with transport and worker shutdown."
+                    )
+                    if self._rest_server:
+                        self._rest_server.cancel_inference_responses()
                 await self._stop_resources(sig)
+                cleanup_succeeded = True
             except Exception:
                 for server_task in self._server_tasks:
                     if not server_task.done():
                         server_task.cancel()
-            await asyncio.gather(*self._server_tasks, return_exceptions=True)
+            await asyncio.gather(
+                *startup_tasks, *self._server_tasks, return_exceptions=True
+            )
+            self._shutdown_complete = cleanup_succeeded
         finally:
             self._stop_task = None
 
@@ -259,6 +291,9 @@ class MLServer:
                 logger.error("Failed to stop REST server", exc_info=True)
                 stop_errors.append(e)
 
+        # An accepted startup load can defer cancellation. Join it before
+        # dismantling shared resources, after enforcing the inference deadline.
+        await asyncio.gather(*self._startup_model_tasks, return_exceptions=True)
         if self._inference_pool_registry:
             try:
                 await self._inference_pool_registry.close()

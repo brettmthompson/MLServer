@@ -191,5 +191,25 @@ async def test_repeated_stop_does_not_start_duplicate_cleanup(
     finally:
         release_cleanup.set()
         await first_stop
-        server._stop_resources = original_stop_resources
-        await server.stop()
+        try:
+            await server.stop()
+            assert cleanup_calls == 1
+        finally:
+            server._stop_resources = original_stop_resources
+
+
+async def test_completed_shutdown_does_not_repeat_expired_drain(
+    mocker, prometheus_registry
+):
+    server = MLServer(Settings(shutdown_drain_timeout=0.01))
+    admission = server._model_registry._admission
+
+    async def blocked_drain():
+        await asyncio.Event().wait()
+
+    drain = mocker.patch.object(admission, "shutdown", side_effect=blocked_drain)
+    close = mocker.patch.object(server, "_stop_resources")
+    await server.stop()
+    await server.stop()
+    drain.assert_awaited_once()
+    close.assert_awaited_once()

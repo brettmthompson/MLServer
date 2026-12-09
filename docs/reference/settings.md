@@ -26,6 +26,12 @@ how to enable worker REST JSON, compact raw FP32 gRPC inputs, REST binary
 tensor data and the ZeroMQ inference transport, including their
 requirements and defaults.
 
+`model_operation_timeout` covers an accepted model lifecycle operation, including
+draining inference before replacement or unload. Server shutdown gives accepted
+inference across all models a separate `shutdown_drain_timeout` window, defaulting
+to 60 seconds. See the
+[inference draining policy](../engineering/api.md#draining-inference-during-model-changes-and-shutdown).
+
 ## Settings
 
 ```{eval-rst}

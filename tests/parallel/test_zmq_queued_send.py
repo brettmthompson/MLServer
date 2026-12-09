@@ -19,12 +19,106 @@ import zmq
 from mlserver.parallel.dispatcher import Dispatcher
 from mlserver.parallel.errors import WorkerStop
 from mlserver.parallel.messages import ModelRequestMessage
+from mlserver.parallel.model import ParallelModel
 from mlserver.parallel.worker import Worker
+from mlserver.registry import MultiModelRegistry
+from mlserver.model import MLModel
+from mlserver.types import InferenceRequest
 
 
 async def wait_until(predicate):
     while not predicate():
         await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize("delivered", [False, True])
+@pytest.mark.parametrize("revoke", [False, True], ids=["cancel", "revoke"])
+async def test_revocation_reports_non_delivery_only_when_native_send_failed(
+    monkeypatch, delivered, revoke
+):
+    from mlserver.parallel.zmq import ParentTransport
+
+    parent = ParentTransport("ipc://unused")
+    loop = asyncio.get_running_loop()
+    parent._loop = loop
+    native_send = loop.create_future()
+    worker = Mock(spec=Worker, pid=42)
+    monkeypatch.setattr(parent, "_queue_message", lambda *_: native_send)
+    non_delivery = Mock()
+    request = ModelRequestMessage(model_name="model", method_name="predict")
+    caller = asyncio.create_task(
+        parent.send(worker, request, on_non_delivery=non_delivery)
+    )
+    try:
+        await asyncio.wait_for(wait_until(lambda: bool(parent._pending_sends)), 5)
+        if delivered:
+            # Revoke before the task observes the successful native send.
+            native_send.set_result(None)
+        if revoke:
+            parent.forget_worker(worker)
+            error = WorkerStop
+        else:
+            caller.cancel()
+            error = asyncio.CancelledError
+        with pytest.raises(error):
+            await asyncio.wait_for(caller, 5)
+        if delivered:
+            non_delivery.assert_not_called()
+        else:
+            non_delivery.assert_called_once_with()
+        assert not parent._pending_sends
+    finally:
+        caller.cancel()
+        await asyncio.gather(caller, return_exceptions=True)
+        await parent.close()
+
+
+async def test_cancelled_dispatch_does_not_hold_model_for_unsent_frame(
+    sum_model_settings,
+):
+    from mlserver.parallel.zmq import create_endpoint
+
+    with tempfile.TemporaryDirectory(prefix="mls-unsent-") as directory:
+        path = Path(directory)
+        responses = get_context("spawn").Queue()
+        setattr(responses, "_zmq_reply_endpoint", create_endpoint(path, "r"))
+        worker = Mock(
+            spec=Worker, pid=42, _zmq_request_endpoint=create_endpoint(path, "q")
+        )
+        dispatcher = Dispatcher({worker.pid: worker}, responses)
+        dispatcher.start()
+        registry = MultiModelRegistry(
+            model_initialiser=lambda settings: ParallelModel(
+                MLModel(settings), dispatcher
+            )
+        )
+        model = await registry.load(sum_model_settings)
+
+        async def infer():
+            with registry._admission.accept(model, model.name):
+                await model.predict(InferenceRequest(inputs=[]))
+
+        caller = asyncio.create_task(infer())
+        try:
+            await asyncio.wait_for(
+                wait_until(lambda: bool(dispatcher._transport._pending_sends)), 5
+            )
+            assert dispatcher._executions
+            caller.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await caller
+            await asyncio.wait_for(registry.unload(model.name), 5)
+            assert not dispatcher._executions
+            assert not dispatcher._transport._pending_sends
+        finally:
+            caller.cancel()
+            await asyncio.gather(caller, return_exceptions=True)
+            dispatcher.on_worker_stop(worker, -1)
+            await dispatcher.stop()
+            responses.close()
+            await asyncio.to_thread(responses.join_thread)
+            if await registry.get_models():
+                await registry.unload(model.name)
 
 
 @pytest.mark.parametrize("transport", ["queue", "zmq"])
@@ -63,6 +157,14 @@ async def test_stop_before_forwarded_send_starts(
         dispatcher.start()
         original_schedule = dispatcher._async_responses._schedule
         run = asyncio.run_coroutine_threadsafe
+        non_delivery = Mock()
+        if transport == "zmq":
+            original_send = dispatcher._transport.send
+
+            async def tracked_send(target, message):
+                await original_send(target, message, on_non_delivery=non_delivery)
+
+            monkeypatch.setattr(dispatcher._transport, "send", tracked_send)
 
         def cancel_caller():
             cancellations.append(caller["task"].cancel())
@@ -164,6 +266,11 @@ async def test_stop_before_forwarded_send_starts(
             assert await asyncio.to_thread(
                 done.wait, 5
             ), "caller remained stuck awaiting forwarded send"
+            if transport == "zmq":
+                await asyncio.wait_for(
+                    wait_until(lambda: non_delivery.call_count > 0), 5
+                )
+                non_delivery.assert_called_once_with()
             assert len(outcomes) == 1
             if order == "worker-only":
                 assert isinstance(outcomes[0], WorkerStop)

@@ -37,3 +37,13 @@ Streaming has the following requirements.
   fallback passes the first input to a worker's `predict` method and yields
   one response.
 - for REST, the `gzip_enabled` setting should be set to `false` to disable GZIP compression, as streaming is not compatible with GZIP compression (see issue [here]( https://github.com/encode/starlette/issues/20#issuecomment-704106436))
+
+MLServer advances and closes each custom stream in the same asyncio task.
+When a client disconnects, cancellation reaches the generator and the model
+stays loaded through generator cleanup. For work that continues after
+coroutine cancellation, such as a prediction or cleanup offloaded with
+`asyncio.to_thread`, custom streams can use
+`mlserver.inference_lifetime.finish_inference(awaitable)` to retain the model
+until that work settles. The built-in streaming fallback uses the same
+cancellation and execution ownership as `predict`. Worker-backed predictions
+remain tracked by the dispatcher until execution settles.

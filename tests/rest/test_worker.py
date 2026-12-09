@@ -214,7 +214,9 @@ async def test_worker_preserves_context_without_duplicating_frontend_metrics(
         assert value["outputs"][0]["data"] == [6.0]
         assert "headers" not in value.get("parameters", {})
     assert contexts == [(sum_model.name, sum_model.version)] * 2
-    factory.assert_called_once_with(settings, model_registry, inference_metrics=False)
+    factory.assert_called_once_with(
+        settings, model_registry, inference_metrics=False, track_inference=False
+    )
     plane = getattr(worker, "_rest_raw_data_plane")
     assert plane is worker_data_plane
     assert success_counter._value.get() == successes_before

@@ -633,12 +633,11 @@ async def test_server_startup_cleans_up_blocked_transport_after_sibling_failure(
         assert error.value is transport_error
         registry_close.assert_awaited_once_with()
     finally:
-        mocker.patch.object(
-            server._inference_pool_registry,
-            "close",
-            new=original_registry_close,
-        )
-        await server.stop()
+        try:
+            await server.stop()
+        finally:
+            # Shutdown exercised the mock. Close the real pool owned by this test.
+            await original_registry_close()
 
 
 async def test_server_startup_with_no_models(
