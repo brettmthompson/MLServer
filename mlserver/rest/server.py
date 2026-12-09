@@ -18,7 +18,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ..settings import Settings
 from ..handlers import DataPlane, ModelRepositoryHandlers, get_custom_handlers
 from ..model import MLModel
-from ..inference_lifetime import observe_inference_admission, own_inference_task
+from ..inference_lifetime import (
+    _StreamLifetime,
+    inference_cleanup,
+    observe_inference_admission,
+    own_inference_task,
+)
 from ..registry import ModelLoadOwner, model_load_owner
 
 from .app import create_app
@@ -106,24 +111,24 @@ async def _iterate_custom_response(stream: AsyncIterator[Any]) -> AsyncGenerator
     pull = asyncio.Event()
     replies: asyncio.Queue[Any] = asyncio.Queue()
     ended = object()
-    closing = False
+    lifetime = _StreamLifetime()
 
     async def drive() -> None:
-        nonlocal closing
-        try:
-            while True:
-                await pull.wait()
-                pull.clear()
-                try:
-                    chunk = await anext(stream)
-                except StopAsyncIteration:
-                    return
-                replies.put_nowait(chunk)
-        finally:
-            closing = True
-            close = getattr(stream, "aclose", None)
-            if close is not None:
-                await close()
+        with lifetime.activate():
+            try:
+                while True:
+                    await pull.wait()
+                    pull.clear()
+                    try:
+                        chunk = await anext(stream)
+                    except StopAsyncIteration:
+                        return
+                    replies.put_nowait(chunk)
+            finally:
+                with inference_cleanup():
+                    close = getattr(stream, "aclose", None)
+                    if close is not None:
+                        await close()
 
     # Keep all generator advancement and cleanup in one task, outside the
     # response's level-triggered AnyIO cancellation scope.
@@ -139,8 +144,7 @@ async def _iterate_custom_response(stream: AsyncIterator[Any]) -> AsyncGenerator
         await driver
     finally:
         if not driver.done():
-            if not closing:
-                driver.cancel()
+            lifetime.cancel(driver)
             try:
                 await asyncio.shield(driver)
             except asyncio.CancelledError:
@@ -440,6 +444,7 @@ class RESTServer:
             # latest `uvicorn`
             sig = signal.SIGINT
 
-        self._server.handle_exit(sig=sig, frame=None)
+        if hasattr(self, "_server"):
+            self._server.handle_exit(sig=sig, frame=None)
         # handle_exit returns immediately; drain runs in serve().
         clear_uvicorn_access_log_filters()

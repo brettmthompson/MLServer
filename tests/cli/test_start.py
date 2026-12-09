@@ -802,9 +802,14 @@ async def test_signal_shutdown_joins_pending_startup_and_releases_resources(
             async with asyncio.timeout(5):
                 while True:
                     try:
-                        await http.get("/v2/health/live")
-                    except TransportError:
+                        _, writer = await asyncio.open_connection(
+                            "127.0.0.1", settings.http_port
+                        )
+                    except ConnectionRefusedError:
                         break
+                    else:
+                        writer.close()
+                        await writer.wait_closed()
                     await asyncio.sleep(0.01)
         (barrier / "release").touch()
         try:
@@ -849,3 +854,154 @@ async def test_signal_shutdown_joins_pending_startup_and_releases_resources(
         (tmp_path / "resource-observations.json").write_text(
             json.dumps(observation, indent=2) + "\n"
         )
+
+
+@pytest.mark.parametrize("loop_policy", ["asyncio", "uvloop"])
+@pytest.mark.parametrize("natural", [False, True], ids=["cancelled", "exhausted"])
+@pytest.mark.parametrize("expire", [False, True], ids=["clean", "timeout"])
+async def test_signal_shutdown_keeps_stream_cleanup_until_cli_exit(
+    tmp_path, settings, sum_model_settings, loop_policy, natural, expire
+):
+    """Exercise the actual CLI's asyncio.run(), not a surviving test loop."""
+    from textwrap import dedent
+    from httpx import AsyncClient, TransportError
+    from mlserver.repository import DEFAULT_MODEL_SETTINGS_FILENAME
+
+    settings.parallel_workers = 0
+    settings.metrics_endpoint = None
+    settings.gzip_enabled = False
+    settings.shutdown_drain_timeout = 0.05
+    settings.shutdown_cleanup_timeout = 0.5 if expire else 10
+    (tmp_path / "settings.json").write_text(settings.model_dump_json())
+    directory = tmp_path / sum_model_settings.name
+    directory.mkdir()
+    (directory / DEFAULT_MODEL_SETTINGS_FILENAME).write_text(
+        sum_model_settings.model_dump_json(by_alias=True)
+    )
+    launcher = tmp_path / "launch.py"
+    launcher.write_text(
+        dedent(
+            """
+            import asyncio
+            import importlib
+            from pathlib import Path
+            import sys
+            from starlette.responses import StreamingResponse
+            from mlserver.handlers.custom import custom_handler
+            from mlserver.inference_lifetime import inference_cleanup
+            from tests.fixtures import SumModel
+
+            barrier = Path(sys.argv.pop(1))
+            policy = sys.argv.pop(1)
+            natural = sys.argv.pop(1) == "True"
+
+            async def chunks():
+                try:
+                    yield b"first"
+                    (barrier / "iterating").touch()
+                    if not natural:
+                        await asyncio.Event().wait()
+                finally:
+                    with inference_cleanup():
+                        (barrier / "cleaning").touch()
+                        try:
+                            while not (barrier / "release").exists():
+                                await asyncio.sleep(0.01)
+                            (barrier / "cleaned").touch()
+                        except asyncio.CancelledError:
+                            (barrier / "aborted").touch()
+                            raise
+
+            @custom_handler(rest_path="/my-custom-endpoint")
+            async def response(self):
+                return StreamingResponse(chunks())
+
+            if __name__ == "__main__":
+                SumModel.my_payload = response
+                cli = importlib.import_module("mlserver.cli.main")
+                if policy == "asyncio":
+                    cli.install_uvloop_event_loop = lambda: None
+                cli.main()
+            """
+        )
+    )
+    log = tmp_path / "cli.log"
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONHOME"}
+    # Reuse the trusted fixture runtime and normal CLI bootstrap; no allowlist
+    # changes or new runtime class are needed for this process-local test hook.
+    with log.open("wb") as output:
+        process = Popen(
+            [
+                sys.executable,
+                str(launcher),
+                str(tmp_path),
+                loop_policy,
+                str(natural),
+                "start",
+                str(tmp_path),
+            ],
+            cwd=str(Path(__file__).resolve().parents[2]),
+            env=env,
+            start_new_session=True,
+            stdout=output,
+            stderr=STDOUT,
+        )
+    try:
+        async with AsyncClient(
+            base_url=f"http://127.0.0.1:{settings.http_port}", timeout=5
+        ) as client:
+            async with asyncio.timeout(15):
+                while True:
+                    assert process.poll() is None, log.read_text()
+                    try:
+                        ready = await client.get(
+                            f"/v2/models/{sum_model_settings.name}/ready"
+                        )
+                        if ready.status_code == 200:
+                            break
+                    except TransportError:
+                        pass
+                    await asyncio.sleep(0.01)
+            async with client.stream("POST", "/my-custom-endpoint") as response:
+                assert response.status_code == 200
+                assert await anext(response.aiter_bytes()) == b"first"
+                async with asyncio.timeout(5):
+                    while not (tmp_path / "iterating").exists():
+                        await asyncio.sleep(0.01)
+                os.killpg(process.pid, signal.SIGTERM)
+                async with asyncio.timeout(5):
+                    while not (tmp_path / "cleaning").exists():
+                        assert process.poll() is None, log.read_text()
+                        await asyncio.sleep(0.01)
+                if not expire:
+                    # Transports must be gone before releasing cleanup; otherwise
+                    # their own waiting could accidentally keep the CLI alive.
+                    async with asyncio.timeout(5):
+                        while (
+                            "Waiting for retained inference cleanup"
+                            not in log.read_text()
+                        ):
+                            assert process.poll() is None, log.read_text()
+                            await asyncio.sleep(0.01)
+                    assert process.poll() is None
+                    assert not (tmp_path / "aborted").exists()
+                    (tmp_path / "release").touch()
+                try:
+                    code = await asyncio.to_thread(process.wait, timeout=10)
+                except TimeoutExpired:
+                    pytest.fail("CLI required SIGKILL fallback\n" + log.read_text())
+        output = log.read_text()
+        if expire:
+            assert code != 0, output
+            assert "shutdown_cleanup_timeout" in output, output
+            assert not (tmp_path / "cleaned").exists()
+        else:
+            assert code == 0, output
+            assert (tmp_path / "cleaned").exists(), output
+            assert not (tmp_path / "aborted").exists(), output
+        async with asyncio.timeout(5):
+            while _live_process_group(process.pid):
+                await asyncio.sleep(0.01)
+    finally:
+        (tmp_path / "release").touch()
+        await asyncio.to_thread(_stop_mlserver, process)

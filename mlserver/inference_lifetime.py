@@ -105,6 +105,51 @@ _current: ContextVar[InferenceUses] = ContextVar("inference_uses", default=())
 _on_admission: ContextVar[Callable[[], None] | None] = ContextVar(
     "on_inference_admission", default=None
 )
+_stream: ContextVar["_StreamLifetime | None"] = ContextVar(
+    "inference_stream", default=None
+)
+
+
+class _StreamLifetime:
+    """Separate cancellable generation from declared, task-local finalization."""
+
+    def __init__(self) -> None:
+        self.task: asyncio.Task | None = None
+        self.cleaning = 0
+
+    @contextmanager
+    def activate(self) -> Iterator[None]:
+        self.task = asyncio.current_task()
+        token = _stream.set(self)
+        try:
+            yield
+        finally:
+            _stream.reset(token)
+
+    def cancel(self, driver: asyncio.Task) -> None:
+        if not self.cleaning:
+            driver.cancel()
+
+
+@contextmanager
+def inference_cleanup() -> Iterator[None]:
+    """Protect a streaming iterator's finalizer from MLServer cancellation.
+
+    Use inside the iterator's ``finally`` block, including cleanup reached on
+    natural exhaustion. Keep generation and yields outside this scope. Cleanup
+    stays in the iterator's task, preserving task-local cancellation scopes.
+    Server shutdown bounds the finalizer with ``shutdown_cleanup_timeout`` and
+    reports failure if it cannot settle. This does not shield arbitrary direct
+    cancellation of the driver or make unmarked generator code uncancellable.
+    """
+    stream = _stream.get()
+    if stream is None or stream.task is not asyncio.current_task():
+        raise RuntimeError("inference_cleanup() requires an MLServer stream iterator")
+    stream.cleaning += 1
+    try:
+        yield
+    finally:
+        stream.cleaning -= 1
 
 
 @contextmanager
@@ -234,4 +279,8 @@ class InferenceAdmission:
 
     async def shutdown(self) -> None:
         self.closed = True
+        await self.wait_for_cleanup()
+
+    async def wait_for_cleanup(self) -> None:
+        """Join remaining owners after shutdown has stopped response production."""
         await self._wait(tuple(self._uses))

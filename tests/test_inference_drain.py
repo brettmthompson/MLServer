@@ -17,7 +17,7 @@ from mlserver.grpc.converters import ModelInferRequestConverter
 from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
 from mlserver.handlers.custom import custom_handler
 from mlserver.batching.adaptive import AdaptiveBatcher
-from mlserver.inference_lifetime import finish_inference
+from mlserver.inference_lifetime import finish_inference, inference_cleanup
 from mlserver.model import MLModel
 from mlserver.parallel.dispatcher import Dispatcher
 from mlserver.parallel.errors import NoWorkersAvailable, WorkerError
@@ -570,7 +570,12 @@ async def test_shutdown_drains_or_ends_transport_waiting_for_native_work(
             index_release.set()
             assert (await asyncio.wait_for(index, 5)).status_code == 200
             finish_startup.set()
+            if expire:
+                done, _ = await asyncio.wait((shutdown,), timeout=0.03)
+                assert not done, "shutdown abandoned retained native execution"
+                release.set()
             await asyncio.wait_for(shutdown, 5)
+            assert finished.is_set()
     finally:
         finish_startup.set()
         release.set()
@@ -600,6 +605,7 @@ async def test_shutdown_ends_rest_stream_wait_while_generator_cleans_up(
     server = MLServer(settings)
     startup = asyncio.create_task(server.start([sum_model_settings]))
     cleaning, release = asyncio.Event(), asyncio.Event()
+    shutdown = None
     try:
         await wait_for_startup(server, startup)
         registry = server._model_registry
@@ -622,13 +628,18 @@ async def test_shutdown_ends_rest_stream_wait_while_generator_cleans_up(
             ) as response:
                 assert response.status_code == 200
                 await asyncio.wait_for(cleaning.wait(), 5)
-                await asyncio.wait_for(server.stop(), 5)
+                shutdown = asyncio.create_task(server.stop())
                 assert registry._admission.has_pending
                 assert await registry.get_model(model.name) is model
                 with pytest.raises(RemoteProtocolError):
                     await asyncio.wait_for(response.aread(), 5)
+                assert not shutdown.done()
+                release.set()
+                await asyncio.wait_for(shutdown, 5)
     finally:
         release.set()
+        if shutdown is not None:
+            await asyncio.gather(shutdown, return_exceptions=True)
         if not startup.done():
             await server.stop()
         await asyncio.gather(startup, return_exceptions=True)
@@ -646,13 +657,17 @@ async def test_shutdown_ends_rest_stream_wait_while_generator_cleans_up(
 
 @pytest.mark.usefixtures("prometheus_registry")
 @pytest.mark.parametrize("protocol", ["grpc", "rest"])
+@pytest.mark.parametrize("natural", [False, True], ids=["cancelled", "exhausted"])
 async def test_stream_cancellation_keeps_instance_through_generator_cleanup(
     _mlserver_settings,
     sum_model_settings,
     inference_request,
     monkeypatch,
     protocol,
+    natural,
 ):
+    from mlserver.inference_lifetime import _StreamLifetime
+
     settings = _mlserver_settings
     settings.parallel_workers = 0
     settings.gzip_enabled = False
@@ -663,6 +678,14 @@ async def test_stream_cancellation_keeps_instance_through_generator_cleanup(
         asyncio.Event(),
         asyncio.Event(),
     )
+    cancelled = asyncio.Event()
+    cancel_stream = _StreamLifetime.cancel
+
+    def cancel(lifetime, driver):
+        cancel_stream(lifetime, driver)
+        cancelled.set()
+
+    monkeypatch.setattr(_StreamLifetime, "cancel", cancel)
     unload = None
     try:
         await wait_for_startup(server, startup)
@@ -673,10 +696,12 @@ async def test_stream_cancellation_keeps_instance_through_generator_cleanup(
             try:
                 yield await model.predict(await anext(payloads))
                 iterating.set()
-                await release.wait()
+                if not natural:
+                    await release.wait()
             finally:
-                cleaning.set()
-                await release.wait()
+                with inference_cleanup():
+                    cleaning.set()
+                    await release.wait()
 
         monkeypatch.setattr(model, "predict_stream", stream)
         if protocol == "grpc":
@@ -708,11 +733,16 @@ async def test_stream_cancellation_keeps_instance_through_generator_cleanup(
                     await asyncio.wait_for(iterating.wait(), 5)
 
         await asyncio.wait_for(cleaning.wait(), 5)
+        await asyncio.wait_for(cancelled.wait(), 5)
         unload = asyncio.create_task(registry.unload(model.name))
         async with asyncio.timeout(5):
             while not registry._admission.is_draining(model):
+                if unload.done():
+                    await unload
+                    pytest.fail("model unloaded before stream cleanup completed")
                 await asyncio.sleep(0)
-        assert not unload.done()
+        done, _ = await asyncio.wait((unload,), timeout=0.03)
+        assert not done, "model unloaded before stream cleanup completed"
         release.set()
         await asyncio.wait_for(unload, 5)
     finally:
@@ -1055,9 +1085,13 @@ async def test_custom_rest_thread_stays_owned_after_cancellation(
         finally:
             release.set()
             tasks = [request] if mutation is None else [request, mutation]
-            await asyncio.gather(*tasks, return_exceptions=True)
-            if await registry.get_models():
-                await registry.unload(model.name)
+            try:
+                if entered.is_set():
+                    await asyncio.wait_for(exited.wait(), 5)
+            finally:
+                await asyncio.gather(*tasks, return_exceptions=True)
+                if await registry.get_models():
+                    await registry.unload(model.name)
 
 
 # Worker serialization failures

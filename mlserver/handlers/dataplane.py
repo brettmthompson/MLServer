@@ -17,7 +17,11 @@ from prometheus_client import (
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator
 
 from ..model import MLModel
-from ..inference_lifetime import own_inference_task
+from ..inference_lifetime import (
+    _StreamLifetime,
+    inference_cleanup,
+    own_inference_task,
+)
 from ..context import model_context
 from ..settings import Settings
 from ..registry import MultiModelRegistry
@@ -238,30 +242,30 @@ class DataPlane:
         pull = asyncio.Event()
         ended = object()
         replies: asyncio.Queue[object] = asyncio.Queue()
-        closing = False
+        lifetime = _StreamLifetime()
 
         async def drive_stream() -> None:
-            nonlocal closing
             # A generator can hold a task-local timeout or cancellation scope
             # across yields. Advance and close it in the same task.
             stream = aiter(model.predict_stream(payloads_decorated))
-            try:
-                while True:
-                    await pull.wait()
-                    pull.clear()
-                    try:
-                        prediction = await anext(stream)
-                    except StopAsyncIteration:
-                        return
-                    replies.put_nowait(prediction)
-            finally:
-                closing = True
+            with lifetime.activate():
                 try:
-                    close = getattr(stream, "aclose", None)
-                    if close is not None:
-                        await close()
+                    while True:
+                        await pull.wait()
+                        pull.clear()
+                        try:
+                            prediction = await anext(stream)
+                        except StopAsyncIteration:
+                            return
+                        replies.put_nowait(prediction)
                 finally:
-                    await payloads_decorated.aclose()
+                    with inference_cleanup():
+                        try:
+                            close = getattr(stream, "aclose", None)
+                            if close is not None:
+                                await close()
+                        finally:
+                            await payloads_decorated.aclose()
 
         driver = asyncio.create_task(drive_stream())
         own_inference_task(driver)
@@ -283,8 +287,7 @@ class DataPlane:
             if not driver.done():
                 # Interrupt response production, but let explicit iterator
                 # cleanup finish under the driver's existing inference owner.
-                if not closing:
-                    driver.cancel()
+                lifetime.cancel(driver)
                 try:
                     await asyncio.shield(driver)
                 except asyncio.CancelledError:

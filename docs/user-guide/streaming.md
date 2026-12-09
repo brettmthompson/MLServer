@@ -40,7 +40,26 @@ Streaming has the following requirements.
 
 MLServer advances and closes each custom stream in the same asyncio task.
 When a client disconnects, cancellation reaches the generator and the model
-stays loaded through generator cleanup. For work that continues after
+stays loaded through explicit iterator close. A generator can also enter its
+`finally` block during normal iteration, before cancellation. Declare awaited
+finalizers with `mlserver.inference_lifetime.inference_cleanup()` to protect
+that cleanup in the iterator's own task:
+
+```python
+from mlserver.inference_lifetime import inference_cleanup
+
+async def responses():
+    try:
+        async for response in generate():
+            yield response
+    finally:
+        with inference_cleanup():
+            await release_model_resources()
+```
+
+Keep generation and yields outside that scope. Unmarked code awaited during
+iteration remains cancellable, including an unmarked `finally` block.
+For work that continues after
 coroutine cancellation, such as a prediction or cleanup offloaded with
 `asyncio.to_thread`, custom streams can use
 `mlserver.inference_lifetime.finish_inference(awaitable)` to retain the model
@@ -51,8 +70,14 @@ remain tracked by the dispatcher until execution settles.
 Async iterators returned by model-registered custom REST endpoints in a
 `StreamingResponse` follow the same cleanup ownership rule. Cancelling the HTTP
 request or disconnecting cancels cooperative generation; model unload or
-replacement still waits for iterator cleanup. Synchronous response iterators keep
+replacement still waits for declared iterator cleanup. Synchronous response iterators keep
 Starlette's shielded thread behavior. Disconnect monitoring begins once the request
 body has been consumed, preserving lazy request-body reads. Detached native work
 inside an async iterator
 still needs `finish_inference` when it can outlive coroutine cancellation.
+
+After the shutdown inference drain window expires, MLServer stops response
+production and the workers, then joins retained inference and iterator cleanup
+for up to `shutdown_cleanup_timeout` seconds (default 60). The CLI keeps its
+event loop alive during this phase. Resource shutdown errors or expiry of this
+window fail shutdown.

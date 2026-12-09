@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from itertools import cycle
 from multiprocessing import Queue
 from concurrent.futures import ThreadPoolExecutor
+from threading import RLock
 from asyncio import Future
 
 from ..utils import (
@@ -120,6 +121,10 @@ class AsyncResponses:
     """Track response waiters independently of accepted execution ownership."""
 
     def __init__(self) -> None:
+        # Registration, retirement and the Queue send decision can run on
+        # different caller loops. Publish a worker's terminal outcome atomically
+        # with its removal from routing.
+        self._lock = RLock()
         self._futures: dict[str, Future[ModelResponseMessage]] = {}
         # A concurrent stop must not retain a waiter its caller already cleared.
         self._worker_stops: WeakSet[Future] = WeakSet()
@@ -158,16 +163,17 @@ class AsyncResponses:
         """
         Schedule a response to be resolved in the future.
         """
-        loop = asyncio.get_running_loop()
-        future = loop.create_future()
-        message_id = message.id
-        self._futures[message_id] = future
+        with self._lock:
+            loop = asyncio.get_running_loop()
+            future = loop.create_future()
+            message_id = message.id
+            self._futures[message_id] = future
 
-        # Register the response waiter with its selected worker.
-        self._track_message(message, worker)
+            # Register the response waiter with its selected worker.
+            self._track_message(message, worker)
 
-        # Observe response waiters, including model updates, at scheduling time.
-        in_flight_count = len(self._futures)
+            # Observe response waiters, including model updates, at scheduling time.
+            in_flight_count = len(self._futures)
         self.parallel_request_queue_size.observe(in_flight_count)
 
         return future
@@ -189,11 +195,12 @@ class AsyncResponses:
             self._clear_message(message_id)
 
     def _clear_message(self, message_id: str) -> None:
-        self._worker_stops.discard(self._futures[message_id])
-        del self._futures[message_id]
-        worker = self._futures_map.pop(message_id)
-        messages = self._workers_map[worker]
-        messages.remove(message_id)
+        with self._lock:
+            self._worker_stops.discard(self._futures[message_id])
+            del self._futures[message_id]
+            worker = self._futures_map.pop(message_id)
+            messages = self._workers_map[worker]
+            messages.remove(message_id)
 
     def resolve(self, response: ModelResponseMessage):
         """
@@ -239,6 +246,10 @@ class AsyncResponses:
         """
         Fail the response waiters assigned to a worker.
         """
+        with self._lock:
+            self._cancel(worker, exit_code)
+
+    def _cancel(self, worker: Worker, exit_code: int) -> None:
         in_flight = self._workers_map.get(worker, set())
         if in_flight:
             logger.info(
@@ -329,20 +340,17 @@ class Dispatcher:
     def revoke_worker(self, worker: Worker, exit_code: int) -> None:
         """Remove a worker from routing without settling deferred loads."""
         pid = worker.pid
-        if pid is not None and self._workers.get(pid) is worker:
-            del self._workers[pid]
-
-        if pid is not None and self._ready_workers.get(pid) is worker:
-            del self._ready_workers[pid]
-
-        self._reset_round_robin()
-        try:
-            if self._transport is not None and pid is not None:
-                self._transport.forget_worker(worker, exit_code)
-        finally:
-            # Socket retirement can fail after routing has been revoked. The
-            # response waiters still need this incarnation's terminal result.
+        with self._async_responses._lock:
+            if pid is not None and self._workers.get(pid) is worker:
+                del self._workers[pid]
+            if pid is not None and self._ready_workers.get(pid) is worker:
+                del self._ready_workers[pid]
+            self._reset_round_robin()
             self._async_responses.cancel(worker, exit_code)
+        # Transport retirement can invoke callbacks. Terminal outcomes are
+        # already published, and no cross-loop bookkeeping lock is held here.
+        if self._transport is not None and pid is not None:
+            self._transport.forget_worker(worker, exit_code)
 
     def on_worker_stop(self, worker: Worker, exit_code: int):
         """
@@ -553,17 +561,18 @@ class Dispatcher:
             if self._transport is None:
                 # Exit may race registration from a foreign loop. Once both
                 # owners are registered, a later exit sees this execution.
-                if self._workers.get(pid) is not worker:
-                    self._finish_execution(message_id)
-                    if future not in self._async_responses._worker_stops:
-                        raise NoWorkersAvailable()
-                elif release is None:
-                    worker.send_request(request_message)
-                else:
-                    worker.send_request(
-                        request_message,
-                        on_non_delivery=lambda: self._finish_execution(message_id),
-                    )
+                with self._async_responses._lock:
+                    if self._workers.get(pid) is not worker:
+                        self._finish_execution(message_id)
+                        if future not in self._async_responses._worker_stops:
+                            raise NoWorkersAvailable()
+                    elif release is None:
+                        worker.send_request(request_message)
+                    else:
+                        worker.send_request(
+                            request_message,
+                            on_non_delivery=lambda: self._finish_execution(message_id),
+                        )
             elif release is None:
                 await self._transport.send(worker, request_message)
             else:
@@ -584,11 +593,12 @@ class Dispatcher:
         Get next available worker.
         By default, this is just a round-robin through all the workers.
         """
-        try:
-            worker_pid = next(self._workers_round_robin)
-        except StopIteration:
-            raise NoWorkersAvailable() from None
-        return self._ready_workers[worker_pid], worker_pid
+        with self._async_responses._lock:
+            try:
+                worker_pid = next(self._workers_round_robin)
+            except StopIteration:
+                raise NoWorkersAvailable() from None
+            return self._ready_workers[worker_pid], worker_pid
 
     @with_operation_lock(lambda self, *args, **kwargs: self._worker_starting_lock)
     @defer_cancellation(lambda self, *args, **kwargs: self._model_operation_timeout)

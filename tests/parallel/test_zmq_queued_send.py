@@ -638,6 +638,7 @@ async def test_real_sigchld_invalidates_the_selected_worker_instance(
     settings.parallel_workers = 1
     registry = InferencePoolRegistry(settings)
     observed, called = [], asyncio.Event()
+    hook_errors = []
     try:
         model = await registry.load_model(sum_model)
         pool = registry._default_pool
@@ -647,12 +648,39 @@ async def test_real_sigchld_invalidates_the_selected_worker_instance(
 
         def invalidate(selected, exit_code=-1):
             observed.append((selected, exit_code))
-            forget(selected, exit_code)
-            called.set()
+            try:
+                forget(selected, exit_code)
+            except BaseException as error:
+                hook_errors.append(error)
+                raise
+            finally:
+                called.set()
 
         monkeypatch.setattr(transport, "forget_worker", invalidate)
         worker.kill()
-        await asyncio.wait_for(called.wait(), 5)
+        try:
+            await asyncio.wait_for(called.wait(), 5)
+        except TimeoutError as error:
+            pending = [
+                {
+                    "task": task.get_name(),
+                    "stack": [
+                        f"{frame.f_code.co_name}:{frame.f_lineno}"
+                        for frame in task.get_stack(limit=5)
+                    ],
+                }
+                for task in registry._worker_stop_tasks
+            ]
+            raise AssertionError(
+                "Worker invalidation hook did not settle: "
+                f"selected_pid={worker.pid}, "
+                f"observed={[(item is worker, code) for item, code in observed]}, "
+                f"same_transport={pool._dispatcher._transport is transport}, "
+                f"ready_pids={list(pool._dispatcher._ready_workers)}, "
+                f"pending_handlers={pending}"
+            ) from error
+        if hook_errors:
+            raise hook_errors[0]
         assert observed[0] == (worker, -9)
         await asyncio.wait_for(
             wait_until(lambda: bool(pool._dispatcher._ready_workers)), 10
@@ -901,4 +929,79 @@ async def test_queue_registration_exit_preserves_terminal_outcome(
         caller.cancel()
         await asyncio.gather(caller, return_exceptions=True)
         dispatcher.on_worker_stop(worker, exit_code)
+        await dispatcher.stop()
+
+
+@pytest.mark.parametrize("exit_code", [0, 23])
+async def test_queue_exit_assigns_outcome_before_foreign_send_decision(
+    monkeypatch, exit_code
+):
+    worker = Mock(spec=Worker, pid=42)
+    dispatcher = Dispatcher({42: worker}, Mock())
+    pending = dispatcher._async_responses
+    registered, removed, release, done = (Event() for _ in range(4))
+    outcome = []
+    caller = {}
+    schedule, cancel = pending._schedule, pending.cancel
+
+    def registered_waiter(message, target):
+        future = schedule(message, target)
+        registered.set()
+        assert removed.wait(5)
+        return future
+
+    def delayed_assignment(target, code):
+        assert 42 not in dispatcher._workers
+        removed.set()
+        assert release.wait(5)
+        cancel(target, code)
+
+    monkeypatch.setattr(pending, "_schedule", registered_waiter)
+    monkeypatch.setattr(pending, "cancel", delayed_assignment)
+
+    def invoke():
+        async def run():
+            caller.update(loop=asyncio.get_running_loop(), task=asyncio.current_task())
+            try:
+                await dispatcher.dispatch_request(
+                    ModelRequestMessage(model_name="model", method_name="predict")
+                )
+            except BaseException as error:
+                outcome.append(error)
+
+        try:
+            asyncio.run(run())
+        finally:
+            done.set()
+
+    thread = Thread(target=invoke)
+    retirement = None
+    thread.start()
+    try:
+        assert await asyncio.to_thread(registered.wait, 5)
+        retirement = asyncio.create_task(
+            asyncio.to_thread(dispatcher.on_worker_stop, worker, exit_code)
+        )
+        assert await asyncio.to_thread(removed.wait, 5)
+        # While assignment is held, the registered caller must neither send nor
+        # substitute NoWorkersAvailable for its selected worker's terminal error.
+        assert not await asyncio.to_thread(done.wait, 0.03)
+        worker.send_request.assert_not_called()
+        release.set()
+        await asyncio.wait_for(retirement, 5)
+        assert await asyncio.to_thread(done.wait, 5)
+        assert len(outcome) == 1 and isinstance(outcome[0], WorkerStop)
+        assert f"exit code {exit_code}" in str(outcome[0])
+        assert not pending._futures and not pending._worker_stops
+        assert not dispatcher._executions
+        worker.send_request.assert_not_called()
+    finally:
+        removed.set()
+        release.set()
+        if retirement is not None:
+            await asyncio.gather(retirement, return_exceptions=True)
+        if not done.is_set() and "loop" in caller:
+            caller["loop"].call_soon_threadsafe(caller["task"].cancel)
+        await asyncio.to_thread(thread.join, 5)
+        assert not thread.is_alive()
         await dispatcher.stop()

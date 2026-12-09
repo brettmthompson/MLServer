@@ -29,7 +29,9 @@ requirements and defaults.
 `model_operation_timeout` covers an accepted model lifecycle operation, including
 draining inference before replacement or unload. Server shutdown gives accepted
 inference across all models a separate `shutdown_drain_timeout` window, defaulting
-to 60 seconds. See the
+to 60 seconds. After transports and workers stop, retained inference and iterator
+cleanup have an independent `shutdown_cleanup_timeout` window, also defaulting
+to 60 seconds. Resource shutdown errors or expiry of that window fail shutdown. See the
 [inference draining policy](../engineering/api.md#draining-inference-during-model-changes-and-shutdown).
 
 ## Settings

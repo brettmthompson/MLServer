@@ -274,6 +274,7 @@ class MLServer:
                     model_task.cancel()
 
             cleanup_succeeded = False
+            cleanup_error: Exception | None = None
             try:
                 try:
                     async with asyncio.timeout_at(self._shutdown_deadline):
@@ -287,14 +288,38 @@ class MLServer:
                         self._rest_server.cancel_inference_responses()
                 await self._stop_resources(sig)
                 cleanup_succeeded = True
-            except Exception:
+            except Exception as error:
+                cleanup_error = error
                 for server_task in self._server_tasks:
                     if not server_task.done():
                         server_task.cancel()
             await asyncio.gather(
                 *startup_tasks, *self._server_tasks, return_exceptions=True
             )
-            self._shutdown_complete = cleanup_succeeded
+            # A cancelled transport waiter may leave iterator finalization or
+            # native work owned independently. Join it before the CLI loop ends,
+            # after cooperative response production and workers have stopped.
+            if admission.has_pending:
+                logger.info("Waiting for retained inference cleanup")
+            try:
+                async with asyncio.timeout(self._settings.shutdown_cleanup_timeout):
+                    await admission.wait_for_cleanup()
+            except TimeoutError:
+                if cleanup_error is None:
+                    cleanup_error = TimeoutError(
+                        "Inference cleanup did not finish within "
+                        "shutdown_cleanup_timeout"
+                    )
+                logger.error(
+                    "Inference cleanup timed out during shutdown", exc_info=True
+                )
+            except Exception as error:
+                if cleanup_error is None:
+                    cleanup_error = error
+                logger.error("Inference cleanup failed during shutdown", exc_info=True)
+            self._shutdown_complete = cleanup_succeeded and cleanup_error is None
+            if cleanup_error is not None:
+                raise cleanup_error
         except BaseException as error:
             result.set_exception(error)
             # Keep the result available to start(), including when no joiner

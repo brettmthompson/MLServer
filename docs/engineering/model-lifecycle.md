@@ -151,10 +151,13 @@ actual outcome. Accepted inference is never replayed on a replacement.
 
 Supported REST, gRPC, optimized worker paths, and model-registered custom routes
 use these rules. In-process cooperative predictions receive cancellation. A stream
-advances and closes in one task, retaining its model through generator cleanup.
+advances and closes in one task, retaining its model through explicit close.
+Awaited async-generator finalizers must use `inference_cleanup()` to protect
+cleanup reached during normal iteration from cancellation. Generation remains
+cancellable; MLServer cannot identify an unmarked generator's `finally` phase.
 This also applies to async iterators returned in a custom REST
 `StreamingResponse`: response cancellation reaches cooperative generation once,
-while iterator cleanup stays owned after the HTTP waiter ends. Starlette
+while declared iterator cleanup stays owned after the HTTP waiter ends. Starlette
 thread-backed response iterators retain their shielded thread behavior.
 Framework threads remain owned until they return. A runtime can retain detached
 native work with `finish_inference` while handling managed inference.
@@ -164,7 +167,11 @@ startup loads. Accepted inference shares one `shutdown_drain_timeout` window,
 defaulting to 60 seconds. At expiry, admitted REST response waiters are cancelled
 and transport shutdown proceeds while unfinished execution remains owned.
 The server stops gRPC and REST, joins accepted startup loads, closes inference
-pools, then stops metrics. Startup loads that defer cancellation remain owned
+pools, then stops metrics. It then joins retained inference and iterator cleanup
+within the separate `shutdown_cleanup_timeout` window (default 60 seconds).
+Resource shutdown errors or expiry of this window fail shutdown instead of
+reporting success.
+Startup loads that defer cancellation remain owned
 until they settle. The active `start()` call also joins the shutdown invocation
 before returning, so the CLI event loop cannot cancel pool close after the
 transports finish. This joins the invocation completion, not the entire task of a
@@ -509,6 +516,8 @@ draining uses `shutdown_drain_timeout`. Worker shutdown uses
 `parallel_workers_timeout` for graceful stop, then kill and bounded join. A worker
 reference is retained if exit cannot be confirmed. These are cooperative Python
 deadlines, not hard interruption of blocking native code or extension hooks.
+After transport and worker shutdown, `shutdown_cleanup_timeout` bounds the join
+of remaining inference owners, including declared iterator finalization.
 Normal server shutdown and startup-error cleanup await registry close. The
 signal-driven CLI path retains shutdown ownership through startup settlement
 and final pool cleanup, even when the transport tasks have already finished.

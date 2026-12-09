@@ -373,6 +373,13 @@ class Settings(BaseSettings):
     shutdown_drain_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
     """Seconds to wait for accepted inference across all models at server shutdown."""
 
+    shutdown_cleanup_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
+    """Seconds for retained inference cleanup after transport and worker shutdown.
+
+    Expiry reports failed shutdown rather than successful resource completion.
+    This deadline is independent of the inference drain and model operations.
+    """
+
     worker_start_timeout: float = Field(default=DEFAULT_WORKER_START_TIMEOUT, gt=0)
     """Maximum time in seconds to initialize a worker and replay model state."""
 

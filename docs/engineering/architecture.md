@@ -769,6 +769,9 @@ flowchart LR
 4. Join accepted startup loads before dismantling shared worker resources.
 5. Close `InferencePoolRegistry`, confirming worker exit and parent-resource cleanup.
 6. Stop `MetricsServer`.
+7. Join retained inference and iterator cleanup within the separate
+   `shutdown_cleanup_timeout` window (default 60 seconds), reporting failure
+   if cleanup does not finish. `start()` joins shutdown before the CLI loop exits.
 
 The inference drain window is independent of `model_operation_timeout`, which
 covers each accepted model lifecycle operation and its drain. See the

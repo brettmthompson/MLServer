@@ -407,11 +407,38 @@ On server shutdown, admissions close for all models. Accepted requests share
 one drain window set by `shutdown_drain_timeout` (default 60 seconds),
 independently of `model_operation_timeout`. At expiry the server ends response
 waits for admitted REST inference and proceeds with transport and worker
-shutdown. An unfinished startup model load does not extend this drain
+shutdown. After transports and workers stop, retained inference and iterator
+cleanup receive a separate `shutdown_cleanup_timeout` window (default 60
+seconds). `start()` keeps the CLI event loop alive for this phase. Resource
+shutdown errors or expiry of this window fail shutdown; they are not reported
+as successful completion.
+An unfinished startup model load does not extend the inference drain
 window. Requests still uploading their bodies and other REST requests
 follow the transport's usual graceful shutdown policy. When a streaming client
 disconnects, MLServer cancels the generator's async wait and keeps the model
-through generator cleanup. Cancellation also reaches cooperative in-process unary
+through explicit iterator close. Async generators can also enter `finally`
+during normal iteration; MLServer cannot distinguish that code from generation.
+Declare an awaited finalizer in either a model stream or a custom REST async
+iterator with `inference_cleanup()` so cancellation leaves it running in the
+same task:
+
+```python
+from mlserver.inference_lifetime import inference_cleanup
+
+async def responses():
+    try:
+        async for response in generate():
+            yield response
+    finally:
+        with inference_cleanup():
+            await release_model_resources()
+```
+
+Keep generation and yields outside the cleanup scope. Plain, unmarked code
+awaited during iteration remains cancellable, including an unmarked `finally`.
+`finish_inference(cleanup())` can instead retain a separate cleanup coroutine
+when it does not need the iterator's task-local context.
+Cancellation also reaches cooperative in-process unary
 predictions and model-registered custom handlers. Model-registered routes
 follow the same admission and draining rules, including routes installed
 before a load hook wraps the model. Those routes drain with the published
@@ -529,6 +556,7 @@ class MyModel(MLModel):
 | `parallel_workers_timeout` | int | `5` | Worker shutdown grace timeout (seconds) |
 | `model_operation_timeout` | float | `60` | Deadline for an accepted model lifecycle operation, including its inference drain (seconds) |
 | `shutdown_drain_timeout` | float | `60` | Time for accepted inference across all models to drain before transport and worker shutdown (seconds) |
+| `shutdown_cleanup_timeout` | float | `60` | Time for retained inference and iterator cleanup after transports and workers stop; expiry fails shutdown (seconds) |
 | `model_repository_root` | string | `.` | Path to model repository |
 | `load_models_at_startup` | bool | `true` | Auto-load models on start |
 | `strict_readiness` | bool | `true` | If true, all models in the registry must be ready. If false, model readiness is ignored after startup; an empty registry follows `empty_registry_readiness` |

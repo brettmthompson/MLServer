@@ -129,6 +129,12 @@ class MLModel:
 
         Override this method to implement custom streaming. To use that
         implementation, run the model in the main server process.
+
+        Put awaited finalizers inside
+        ``mlserver.inference_lifetime.inference_cleanup()``. This protects
+        cleanup reached during normal iteration as well as cancellation, in
+        the iterator's own task. Keep generation and yields outside that scope.
+        Unmarked code awaited during iteration remains cancellable.
         """
         payload = await anext(payloads)
         yield await self.predict(payload)

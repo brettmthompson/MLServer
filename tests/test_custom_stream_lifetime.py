@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient, RemoteProtocolError
 from starlette.responses import StreamingResponse
 
 from mlserver.handlers.custom import custom_handler
+from mlserver.inference_lifetime import inference_cleanup
 from mlserver.rest.server import _custom_request
 from mlserver.server import MLServer
 from .fixtures import SumModel
@@ -18,6 +19,7 @@ from .utils import wait_for_event_or_task
 @pytest.mark.parametrize("mode", ["caller", "disconnect", "shutdown"])
 @pytest.mark.parametrize("replace", [False, True], ids=["unload", "replace"])
 @pytest.mark.parametrize("sync_endpoint", [False, True], ids=["async", "sync"])
+@pytest.mark.parametrize("natural", [False, True], ids=["cancelled", "exhausted"])
 async def test_custom_async_stream_keeps_cleanup_owned(
     _mlserver_settings,
     sum_model_settings,
@@ -26,6 +28,7 @@ async def test_custom_async_stream_keeps_cleanup_owned(
     mode,
     replace,
     sync_endpoint,
+    natural,
 ):
     settings = _mlserver_settings
     settings.parallel_workers = 0
@@ -43,17 +46,18 @@ async def test_custom_async_stream_keeps_cleanup_owned(
             iterating.set()
             # ASGI 2.4 reports disconnect on a subsequent send. Keep producing
             # cooperatively so live HTTP exercises that path as well.
-            while True:
+            while not natural:
                 await asyncio.sleep(0.01)
                 yield b"more"
         finally:
-            cleaning.set()
-            try:
-                await release.wait()
-                cleaned.set()
-            except asyncio.CancelledError:
-                aborted.set()
-                raise
+            with inference_cleanup():
+                cleaning.set()
+                try:
+                    await release.wait()
+                    cleaned.set()
+                except asyncio.CancelledError:
+                    aborted.set()
+                    raise
 
     def response(model):
         cancellation.append(_custom_request.get())
@@ -101,7 +105,8 @@ async def test_custom_async_stream_keeps_cleanup_owned(
                     if mode == "shutdown":
                         shutdown = asyncio.create_task(server.stop())
                         await asyncio.wait_for(cleaning.wait(), 5)
-                        await asyncio.wait_for(asyncio.shield(shutdown), 5)
+                        done, _ = await asyncio.wait((shutdown,), timeout=0.03)
+                        assert not done, "shutdown abandoned iterator cleanup"
                         with pytest.raises(RemoteProtocolError):
 
                             async def remainder():
@@ -140,6 +145,8 @@ async def test_custom_async_stream_keeps_cleanup_owned(
                 assert (await http.get("/v2/health/live")).status_code == 200
             release.set()
             await asyncio.wait_for(mutation, 5)
+            if shutdown is not None:
+                await asyncio.wait_for(shutdown, 5)
             assert cleaned.is_set()
             assert not aborted.is_set()
             assert not registry._admission.has_pending
