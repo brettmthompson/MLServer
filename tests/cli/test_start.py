@@ -90,6 +90,78 @@ def _stop_mlserver(process: Popen) -> None:
             pass  # Give up; process is unkillable (zombie or kernel issue)
 
 
+async def _wait_for_listener_shutdown(host: str, port: int) -> None:
+    async with asyncio.timeout(5):
+        while True:
+            try:
+                _, writer = await asyncio.open_connection(host, port)
+            except ConnectionRefusedError:
+                return
+            except ConnectionResetError:
+                # A closing listener can reset a connection before it refuses
+                # new ones. A reset alone does not establish listener closure.
+                pass
+            else:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except ConnectionResetError:
+                    pass
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("reset_phase", ["connect", "close"])
+async def test_listener_shutdown_waits_for_refusal_after_reset(
+    mocker, tmp_path, reset_phase
+):
+    reset_seen, allow_refusal = asyncio.Event(), asyncio.Event()
+    barrier = tmp_path / "release"
+    writer = mocker.Mock()
+    writer.wait_closed = mocker.AsyncMock()
+
+    async def reset_on_close():
+        reset_seen.set()
+        raise ConnectionResetError()
+
+    if reset_phase == "close":
+        writer.wait_closed.side_effect = reset_on_close
+
+    async def attempt(*args):
+        assert not barrier.exists()
+        if connect.await_count == 1:
+            if reset_phase == "connect":
+                reset_seen.set()
+                raise ConnectionResetError()
+            return object(), writer
+        await allow_refusal.wait()
+        raise ConnectionRefusedError()
+
+    connect = mocker.patch("asyncio.open_connection", side_effect=attempt)
+
+    async def poll_then_release():
+        await _wait_for_listener_shutdown("127.0.0.1", 12345)
+        barrier.touch()
+
+    polling = asyncio.create_task(poll_then_release())
+    try:
+        await asyncio.wait_for(reset_seen.wait(), 5)
+        done, _ = await asyncio.wait((polling,), timeout=0.02)
+        assert not done, "reset was treated as listener closure"
+        assert not barrier.exists(), "startup load released before connection refusal"
+        allow_refusal.set()
+        await asyncio.wait_for(polling, 5)
+        assert barrier.exists()
+        assert connect.await_count == 2
+        if reset_phase == "close":
+            writer.close.assert_called_once_with()
+            writer.wait_closed.assert_awaited_once_with()
+    finally:
+        allow_refusal.set()
+        if not polling.done():
+            polling.cancel()
+        await asyncio.gather(polling, return_exceptions=True)
+
+
 @pytest.fixture
 def settings(settings: Settings, free_ports: tuple[int, int, int]) -> Settings:
     http_port, grpc_port, metrics_port = free_ports
@@ -799,18 +871,7 @@ async def test_signal_shutdown_joins_pending_startup_and_releases_resources(
             os.killpg(process.pid, signal.SIGTERM)
             # Make the transports finish before the accepted startup load. This
             # forces the ordinary start() return that previously abandoned close.
-            async with asyncio.timeout(5):
-                while True:
-                    try:
-                        _, writer = await asyncio.open_connection(
-                            "127.0.0.1", settings.http_port
-                        )
-                    except ConnectionRefusedError:
-                        break
-                    else:
-                        writer.close()
-                        await writer.wait_closed()
-                    await asyncio.sleep(0.01)
+            await _wait_for_listener_shutdown("127.0.0.1", settings.http_port)
         (barrier / "release").touch()
         try:
             code = await asyncio.to_thread(process.wait, timeout=10)
@@ -1005,3 +1066,12 @@ async def test_signal_shutdown_keeps_stream_cleanup_until_cli_exit(
     finally:
         (tmp_path / "release").touch()
         await asyncio.to_thread(_stop_mlserver, process)
+        # The CLI may already be reaped while members of its process group live.
+        if _live_process_group(process.pid):
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            async with asyncio.timeout(5):
+                while _live_process_group(process.pid):
+                    await asyncio.sleep(0.01)

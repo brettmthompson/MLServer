@@ -80,4 +80,7 @@ After the shutdown inference drain window expires, MLServer stops response
 production and the workers, then joins retained inference and iterator cleanup
 for up to `shutdown_cleanup_timeout` seconds (default 60). The CLI keeps its
 event loop alive during this phase. Resource shutdown errors or expiry of this
-window fail shutdown.
+window fail shutdown. This setting bounds the server's cleanup wait, not CLI or
+process termination. On exit, `asyncio.run()` still cancels and joins pending
+tasks; a finalizer that defers cancellation can keep the CLI alive beyond the
+timeout.

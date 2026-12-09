@@ -317,11 +317,14 @@ async def test_start_joins_signal_shutdown_after_startup_settles(
 async def test_shutdown_join_cannot_await_itself(prometheus_registry):
     server = MLServer(Settings(parallel_workers=0))
     server._stop_task = asyncio.current_task()
-    server._stop_result = asyncio.get_running_loop().create_future()
+    loop = asyncio.get_running_loop()
+    server._stop_result = loop.create_future()
+    settle_owner = loop.call_soon(server._stop_result.set_result, None)
     try:
-        async with asyncio.timeout(5):
-            await server._wait_for_shutdown()
+        await server._wait_for_shutdown()
+        assert not server._stop_result.done(), "shutdown attempted to join itself"
     finally:
+        settle_owner.cancel()
         server._stop_result.cancel()
         server._stop_task = None
         await server.stop()

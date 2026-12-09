@@ -138,9 +138,12 @@ def inference_cleanup() -> Iterator[None]:
     Use inside the iterator's ``finally`` block, including cleanup reached on
     natural exhaustion. Keep generation and yields outside this scope. Cleanup
     stays in the iterator's task, preserving task-local cancellation scopes.
-    Server shutdown bounds the finalizer with ``shutdown_cleanup_timeout`` and
-    reports failure if it cannot settle. This does not shield arbitrary direct
-    cancellation of the driver or make unmarked generator code uncancellable.
+    ``shutdown_cleanup_timeout`` bounds the server's wait for finalization and
+    reports failure if it cannot settle. It does not bound finalizer execution
+    or process termination: asyncio.run() still cancels and joins pending tasks,
+    so finalizers that defer cancellation can keep the CLI alive past the timeout.
+    This does not shield arbitrary direct cancellation of the driver or make
+    unmarked generator code uncancellable.
     """
     stream = _stream.get()
     if stream is None or stream.task is not asyncio.current_task():

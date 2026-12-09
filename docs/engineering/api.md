@@ -411,7 +411,10 @@ shutdown. After transports and workers stop, retained inference and iterator
 cleanup receive a separate `shutdown_cleanup_timeout` window (default 60
 seconds). `start()` keeps the CLI event loop alive for this phase. Resource
 shutdown errors or expiry of this window fail shutdown; they are not reported
-as successful completion.
+as successful completion. This timeout bounds the server's cleanup wait, not
+CLI or process termination. `asyncio.run()` still cancels and joins pending tasks
+on exit; finalizers that defer cancellation can keep the CLI alive beyond the
+timeout.
 An unfinished startup model load does not extend the inference drain
 window. Requests still uploading their bodies and other REST requests
 follow the transport's usual graceful shutdown policy. When a streaming client
@@ -556,7 +559,7 @@ class MyModel(MLModel):
 | `parallel_workers_timeout` | int | `5` | Worker shutdown grace timeout (seconds) |
 | `model_operation_timeout` | float | `60` | Deadline for an accepted model lifecycle operation, including its inference drain (seconds) |
 | `shutdown_drain_timeout` | float | `60` | Time for accepted inference across all models to drain before transport and worker shutdown (seconds) |
-| `shutdown_cleanup_timeout` | float | `60` | Time for retained inference and iterator cleanup after transports and workers stop; expiry fails shutdown (seconds) |
+| `shutdown_cleanup_timeout` | float | `60` | Server wait for retained inference and iterator cleanup after transports and workers stop; expiry fails shutdown, but does not bound process exit (seconds) |
 | `model_repository_root` | string | `.` | Path to model repository |
 | `load_models_at_startup` | bool | `true` | Auto-load models on start |
 | `strict_readiness` | bool | `true` | If true, all models in the registry must be ready. If false, model readiness is ignored after startup; an empty registry follows `empty_registry_readiness` |

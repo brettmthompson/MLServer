@@ -378,6 +378,9 @@ class Settings(BaseSettings):
 
     Expiry reports failed shutdown rather than successful resource completion.
     This deadline is independent of the inference drain and model operations.
+    It bounds the server's cleanup wait, not CLI or process termination.
+    asyncio.run() still cancels and joins pending tasks; finalizers which defer
+    cancellation can keep the CLI alive beyond this timeout.
     """
 
     worker_start_timeout: float = Field(default=DEFAULT_WORKER_START_TIMEOUT, gt=0)

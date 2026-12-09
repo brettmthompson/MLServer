@@ -170,7 +170,10 @@ The server stops gRPC and REST, joins accepted startup loads, closes inference
 pools, then stops metrics. It then joins retained inference and iterator cleanup
 within the separate `shutdown_cleanup_timeout` window (default 60 seconds).
 Resource shutdown errors or expiry of this window fail shutdown instead of
-reporting success.
+reporting success. The cleanup timeout bounds the server's wait, not CLI or
+process termination. On exit, `asyncio.run()` still cancels and joins pending
+tasks; finalizers that defer cancellation can keep the CLI alive beyond the
+timeout.
 Startup loads that defer cancellation remain owned
 until they settle. The active `start()` call also joins the shutdown invocation
 before returning, so the CLI event loop cannot cancel pool close after the
