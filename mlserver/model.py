@@ -115,7 +115,7 @@ class MLModel:
         If native work can continue after cancellation, use
         `mlserver.inference_lifetime.finish_inference` around that work to
         retain the model until it finishes. Worker-backed execution stays
-        owned until its response or confirmed worker exit.
+        owned until its response, confirmed non-delivery, or confirmed worker exit.
         """
         raise NotImplementedError("predict() method not implemented")
 

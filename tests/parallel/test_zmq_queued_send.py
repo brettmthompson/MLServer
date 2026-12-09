@@ -6,6 +6,8 @@ The barriers establish the ordering, not its frequency in native crashes.
 import asyncio
 import gc
 from concurrent.futures import Future
+from contextlib import nullcontext
+from contextvars import copy_context
 from multiprocessing import get_context
 from pathlib import Path
 import tempfile
@@ -16,6 +18,7 @@ import weakref
 import pytest
 import zmq
 
+from mlserver.inference_lifetime import InferenceAdmission
 from mlserver.parallel.dispatcher import Dispatcher
 from mlserver.parallel.errors import WorkerStop
 from mlserver.parallel.messages import ModelRequestMessage
@@ -86,20 +89,21 @@ async def test_cancelled_dispatch_does_not_hold_model_for_unsent_frame(
             spec=Worker, pid=42, _zmq_request_endpoint=create_endpoint(path, "q")
         )
         dispatcher = Dispatcher({worker.pid: worker}, responses)
-        dispatcher.start()
         registry = MultiModelRegistry(
             model_initialiser=lambda settings: ParallelModel(
                 MLModel(settings), dispatcher
             )
         )
-        model = await registry.load(sum_model_settings)
+        model = caller = None
 
         async def infer():
             with registry._admission.accept(model, model.name):
                 await model.predict(InferenceRequest(inputs=[]))
 
-        caller = asyncio.create_task(infer())
         try:
+            dispatcher.start()
+            model = await registry.load(sum_model_settings)
+            caller = asyncio.create_task(infer())
             await asyncio.wait_for(
                 wait_until(lambda: bool(dispatcher._transport._pending_sends)), 5
             )
@@ -111,14 +115,17 @@ async def test_cancelled_dispatch_does_not_hold_model_for_unsent_frame(
             assert not dispatcher._executions
             assert not dispatcher._transport._pending_sends
         finally:
-            caller.cancel()
-            await asyncio.gather(caller, return_exceptions=True)
-            dispatcher.on_worker_stop(worker, -1)
-            await dispatcher.stop()
-            responses.close()
-            await asyncio.to_thread(responses.join_thread)
-            if await registry.get_models():
-                await registry.unload(model.name)
+            if caller is not None:
+                caller.cancel()
+                await asyncio.gather(caller, return_exceptions=True)
+            try:
+                dispatcher.on_worker_stop(worker, -1)
+                await dispatcher.stop()
+            finally:
+                responses.close()
+                await asyncio.to_thread(responses.join_thread)
+                if await registry.get_models():
+                    await registry.unload(sum_model_settings.name)
 
 
 @pytest.mark.parametrize("transport", ["queue", "zmq"])
@@ -127,7 +134,7 @@ async def test_cancelled_dispatch_does_not_hold_model_for_unsent_frame(
     "order", ["worker-only", "caller-only", "caller-first", "worker-first"]
 )
 async def test_stop_before_forwarded_send_starts(
-    monkeypatch, transport, exit_code, order
+    monkeypatch, sum_model_settings, transport, exit_code, order
 ):
     # Purpose: Exercise stop/cancellation orderings after foreign-loop request
     # submission but before the owner-loop ZeroMQ send begins.
@@ -161,8 +168,14 @@ async def test_stop_before_forwarded_send_starts(
         if transport == "zmq":
             original_send = dispatcher._transport.send
 
-            async def tracked_send(target, message):
-                await original_send(target, message, on_non_delivery=non_delivery)
+            async def tracked_send(target, message, *, on_non_delivery=None):
+                assert on_non_delivery is not None
+
+                def failed():
+                    non_delivery()
+                    on_non_delivery()
+
+                await original_send(target, message, on_non_delivery=failed)
 
             monkeypatch.setattr(dispatcher._transport, "send", tracked_send)
 
@@ -230,7 +243,9 @@ async def test_stop_before_forwarded_send_starts(
             )
             try:
                 result = await dispatcher.dispatch_request(
-                    ModelRequestMessage(model_name="selected", method_name="predict")
+                    ModelRequestMessage(
+                        model_name=sum_model_settings.name, method_name="predict"
+                    )
                 )
                 outcomes.append(result)
             except BaseException as error:
@@ -242,65 +257,78 @@ async def test_stop_before_forwarded_send_starts(
             finally:
                 done.set()
 
-        thread = Thread(target=thread_main)
-        thread.start()
-        try:
-            await asyncio.wait_for(response_done.wait(), 5)
-            if order == "worker-only":
-                # Inspect without retrieving the error: production must still
-                # observe/consume it, and the caller must receive WorkerStop.
-                assert isinstance(
-                    getattr(response_futures[0], "_exception"), WorkerStop
+        admission = InferenceAdmission()
+        model = MLModel(sum_model_settings)
+        model.ready = True
+        # Queue controls may have delivered work. Only the ZeroMQ cases establish
+        # non-delivery and therefore must release the real inference owner.
+        use = (
+            admission.accept(model, model.name) if transport == "zmq" else nullcontext()
+        )
+        with use:
+            context = copy_context()
+            thread = Thread(target=context.run, args=(thread_main,))
+            thread.start()
+            try:
+                await asyncio.wait_for(response_done.wait(), 5)
+                if order == "worker-only":
+                    # Inspect without retrieving the error: production must still
+                    # observe/consume it, and the caller must receive WorkerStop.
+                    assert isinstance(
+                        getattr(response_futures[0], "_exception"), WorkerStop
+                    )
+                    if transport == "zmq":
+                        await asyncio.wait_for(
+                            wait_until(
+                                lambda: forwarded[0].done()
+                                or dispatcher._transport._requests
+                            ),
+                            5,
+                        )
+                        assert (
+                            not dispatcher._transport._requests
+                        ), "queued send recreated stopped worker socket"
+                assert await asyncio.to_thread(
+                    done.wait, 5
+                ), "caller remained stuck awaiting forwarded send"
+                if transport == "zmq":
+                    await asyncio.wait_for(
+                        wait_until(lambda: non_delivery.call_count > 0), 5
+                    )
+                    non_delivery.assert_called_once_with()
+                    assert not dispatcher._executions
+                assert len(outcomes) == 1
+                if order == "worker-only":
+                    assert isinstance(outcomes[0], WorkerStop)
+                    assert f"exit code {exit_code}" in str(outcomes[0])
+                else:
+                    assert isinstance(outcomes[0], asyncio.CancelledError)
+                    assert cancellations == [True]
+                await asyncio.wait_for(
+                    wait_until(lambda: not dispatcher._async_responses._futures), 5
                 )
                 if transport == "zmq":
                     await asyncio.wait_for(
-                        wait_until(
-                            lambda: forwarded[0].done()
-                            or dispatcher._transport._requests
-                        ),
-                        5,
+                        wait_until(lambda: not dispatcher._transport._pending_sends), 5
                     )
-                    assert (
-                        not dispatcher._transport._requests
-                    ), "queued send recreated stopped worker socket"
-            assert await asyncio.to_thread(
-                done.wait, 5
-            ), "caller remained stuck awaiting forwarded send"
-            if transport == "zmq":
-                await asyncio.wait_for(
-                    wait_until(lambda: non_delivery.call_count > 0), 5
-                )
-                non_delivery.assert_called_once_with()
-            assert len(outcomes) == 1
-            if order == "worker-only":
-                assert isinstance(outcomes[0], WorkerStop)
-                assert f"exit code {exit_code}" in str(outcomes[0])
-            else:
-                assert isinstance(outcomes[0], asyncio.CancelledError)
-                assert cancellations == [True]
-            await asyncio.wait_for(
-                wait_until(lambda: not dispatcher._async_responses._futures), 5
-            )
-            if transport == "zmq":
-                await asyncio.wait_for(
-                    wait_until(lambda: not dispatcher._transport._pending_sends), 5
-                )
-            assert not dispatcher._async_responses._futures_map
-            assert not any(dispatcher._async_responses._workers_map.values())
-        finally:
-            release_caller.set()
-            if not done.is_set() and "loop" in caller:
-                caller["loop"].call_soon_threadsafe(caller["task"].cancel)
-            await asyncio.to_thread(thread.join, 5)
-            assert not thread.is_alive()
-            for submitted in forwarded:
-                if not submitted.done():
-                    submitted.cancel()
-            await dispatcher.stop(timeout=2)
-            responses.close()
-            await asyncio.to_thread(responses.join_thread)
-            owner.set_exception_handler(previous_handler)
-            assert not errors
+                assert not dispatcher._async_responses._futures_map
+                assert not any(dispatcher._async_responses._workers_map.values())
+            finally:
+                release_caller.set()
+                if not done.is_set() and "loop" in caller:
+                    caller["loop"].call_soon_threadsafe(caller["task"].cancel)
+                await asyncio.to_thread(thread.join, 5)
+                assert not thread.is_alive()
+                for submitted in forwarded:
+                    if not submitted.done():
+                        submitted.cancel()
+                dispatcher.on_worker_stop(worker, exit_code)
+                await dispatcher.stop(timeout=2)
+                responses.close()
+                await asyncio.to_thread(responses.join_thread)
+                owner.set_exception_handler(previous_handler)
+                assert not errors
+        assert not admission.has_pending
 
 
 @pytest.mark.parametrize("exit_code", [23, 0])
@@ -797,3 +825,80 @@ async def test_response_group_survives_foreign_schedule_during_last_cleanup():
             caller["loop"].call_soon_threadsafe(caller["task"].cancel)
         await asyncio.to_thread(thread.join, 5)
         assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("exit_code", [0, 23])
+@pytest.mark.parametrize(
+    "order", ["before-registration", "after-registration", "cancel"]
+)
+async def test_queue_registration_exit_preserves_terminal_outcome(
+    monkeypatch, sum_model_settings, exit_code, order
+):
+    from mlserver.parallel.errors import NoWorkersAvailable
+
+    worker = Mock(spec=Worker, pid=42)
+    dispatcher = Dispatcher({42: worker}, Mock())
+    request = ModelRequestMessage(
+        model_name=sum_model_settings.name, method_name="predict"
+    )
+    admission = InferenceAdmission()
+    model = MLModel(sum_model_settings)
+    model.ready = True
+    original = dispatcher._async_responses._schedule
+    releases = []
+
+    def schedule(message, selected):
+        if order == "before-registration":
+            dispatcher.on_worker_stop(worker, exit_code)
+        future = original(message, selected)
+        if order != "before-registration":
+            dispatcher.on_worker_stop(worker, exit_code)
+        if order == "cancel":
+            asyncio.current_task().cancel()
+        return future
+
+    from mlserver.parallel import dispatcher as module
+
+    retain = module.retain_inference
+
+    def track_release():
+        release = retain()
+        assert release is not None
+
+        def finish():
+            releases.append(request.id)
+            release()
+
+        return finish
+
+    monkeypatch.setattr(dispatcher._async_responses, "_schedule", schedule)
+    monkeypatch.setattr(module, "retain_inference", track_release)
+    expected = dict(
+        cancel=asyncio.CancelledError,
+        **{
+            "before-registration": NoWorkersAvailable,
+            "after-registration": WorkerStop,
+        },
+    )[order]
+
+    async def invoke():
+        with admission.accept(model, model.name):
+            await dispatcher.dispatch_request(request)
+
+    caller = asyncio.create_task(invoke())
+    try:
+        with pytest.raises(expected) as failure:
+            await asyncio.wait_for(caller, 5)
+        if order == "after-registration":
+            assert f"exit code {exit_code}" in str(failure.value)
+        worker.send_request.assert_not_called()
+        assert releases == [request.id]
+        assert not admission.has_pending
+        assert not dispatcher._executions
+        assert not dispatcher._async_responses._futures
+        assert not dispatcher._async_responses._worker_stops
+    finally:
+        caller.cancel()
+        await asyncio.gather(caller, return_exceptions=True)
+        dispatcher.on_worker_stop(worker, exit_code)
+        await dispatcher.stop()

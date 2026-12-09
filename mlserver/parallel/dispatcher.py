@@ -2,7 +2,7 @@ import asyncio
 from dataclasses import dataclass, field
 
 from typing import cast, TYPE_CHECKING
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from itertools import cycle
 from multiprocessing import Queue
@@ -121,6 +121,8 @@ class AsyncResponses:
 
     def __init__(self) -> None:
         self._futures: dict[str, Future[ModelResponseMessage]] = {}
+        # A concurrent stop must not retain a waiter its caller already cleared.
+        self._worker_stops: WeakSet[Future] = WeakSet()
 
         # Map each worker to the message IDs whose callers are still waiting.
         # Empty groups stay weakly keyed. Deleting after observing an empty
@@ -187,6 +189,7 @@ class AsyncResponses:
             self._clear_message(message_id)
 
     def _clear_message(self, message_id: str) -> None:
+        self._worker_stops.discard(self._futures[message_id])
         del self._futures[message_id]
         worker = self._futures_map.pop(message_id)
         messages = self._workers_map[worker]
@@ -249,6 +252,9 @@ class AsyncResponses:
             future = self._futures.get(message_id)
             if future is None:
                 continue
+            # Publish assignment before queueing completion on the caller loop.
+            # The Queue send guard must preserve this pending terminal outcome.
+            self._worker_stops.add(future)
             loop = future.get_loop()
             loop.call_soon_threadsafe(self._fail, future, err)
 
@@ -549,8 +555,9 @@ class Dispatcher:
                 # owners are registered, a later exit sees this execution.
                 if self._workers.get(pid) is not worker:
                     self._finish_execution(message_id)
-                    raise NoWorkersAvailable()
-                if release is None:
+                    if future not in self._async_responses._worker_stops:
+                        raise NoWorkersAvailable()
+                elif release is None:
                     worker.send_request(request_message)
                 else:
                     worker.send_request(

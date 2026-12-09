@@ -362,12 +362,12 @@ class SingleModelRegistry:
             When True, unloading the previous model is skipped — the main process
             dispatches unload to all workers separately.
         """
+        await self._drain_cleanup()
         cleanup: list[asyncio.Task] = []
         with self._admission.changing() as drain:
             version = _get_version(model_settings)
             previous_loaded_model = self._find_exact_version(version)
             await drain((previous_loaded_model,))
-            await self._drain_cleanup()
             attempt = None
             if previous_loaded_model is None and not parallel:
                 attempt = self._begin_initial_load(version or "")

@@ -1,22 +1,24 @@
 import asyncio
 import signal
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
-from inspect import iscoroutinefunction
-from typing import cast
+from inspect import isasyncgen, iscoroutinefunction
+from typing import Any, cast
 from weakref import ref
 
 import anyio
 import uvicorn
 from fastapi.routing import APIRoute
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.concurrency import iterate_in_threadpool
+from starlette.responses import StreamingResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..settings import Settings
 from ..handlers import DataPlane, ModelRepositoryHandlers, get_custom_handlers
 from ..model import MLModel
-from ..inference_lifetime import observe_inference_admission
+from ..inference_lifetime import observe_inference_admission, own_inference_task
 from ..registry import ModelLoadOwner, model_load_owner
 
 from .app import create_app
@@ -32,12 +34,63 @@ class _NoSignalServer(uvicorn.Server):
         pass
 
 
+class _CustomStreamReceive:
+    """Observe disconnect after input completion without stealing body frames."""
+
+    def __init__(self, receive: Receive, empty_body: bool) -> None:
+        self._receive = receive
+        self._empty_body = empty_body
+        self._body_complete = asyncio.Event()
+        self._reading = asyncio.Lock()
+        self._prefetched: Message | None = None
+
+    async def __call__(self) -> Message:
+        if self._prefetched is not None:
+            message, self._prefetched = self._prefetched, None
+            return message
+        async with self._reading:
+            if self._prefetched is not None:
+                message, self._prefetched = self._prefetched, None
+                return message
+            message = await self._receive()
+            if message["type"] == "http.request" and not message.get(
+                "more_body", False
+            ):
+                self._body_complete.set()
+            return message
+
+    async def disconnect(self) -> Message:
+        if self._empty_body:
+            async with self._reading:
+                if not self._body_complete.is_set():
+                    while True:
+                        message = await self._receive()
+                        if message["type"] == "http.disconnect":
+                            self._prefetched = message
+                            return message
+                        if not message.get("more_body", False):
+                            self._body_complete.set()
+                        # Empty bodies may arrive in several empty ASGI frames.
+                        # Preserve a terminal frame (or unexpected actual data)
+                        # for a lazy Request.stream() consumer.
+                        if message.get("body") or self._body_complete.is_set():
+                            self._prefetched = message
+                            break
+        await self._body_complete.wait()
+        while True:
+            message = await self._receive()
+            if message["type"] == "http.disconnect":
+                return message
+
+
 class _CustomRequestCancellation:
     """Respect framework thread shields and cancel an async model method once."""
 
-    def __init__(self) -> None:
+    def __init__(self, disconnect_receive: Receive | None = None) -> None:
         self.scope = anyio.CancelScope()
         self.endpoint: asyncio.Task | None = None
+        self.streams: list[AsyncGenerator] = []
+        self.disconnect_receive = disconnect_receive
 
     def cancel(self) -> None:
         if self.endpoint is None:
@@ -49,15 +102,121 @@ class _CustomRequestCancellation:
 _custom_request: ContextVar[_CustomRequestCancellation] = ContextVar("custom_request")
 
 
+async def _iterate_custom_response(stream: AsyncIterator[Any]) -> AsyncGenerator:
+    pull = asyncio.Event()
+    replies: asyncio.Queue[Any] = asyncio.Queue()
+    ended = object()
+    closing = False
+
+    async def drive() -> None:
+        nonlocal closing
+        try:
+            while True:
+                await pull.wait()
+                pull.clear()
+                try:
+                    chunk = await anext(stream)
+                except StopAsyncIteration:
+                    return
+                replies.put_nowait(chunk)
+        finally:
+            closing = True
+            close = getattr(stream, "aclose", None)
+            if close is not None:
+                await close()
+
+    # Keep all generator advancement and cleanup in one task, outside the
+    # response's level-triggered AnyIO cancellation scope.
+    driver = asyncio.create_task(drive())
+    own_inference_task(driver)
+    driver.add_done_callback(lambda _: replies.put_nowait(ended))
+    try:
+        while not driver.done():
+            pull.set()
+            chunk = await replies.get()
+            if chunk is not ended:
+                yield chunk
+        await driver
+    finally:
+        if not driver.done():
+            if not closing:
+                driver.cancel()
+            try:
+                await asyncio.shield(driver)
+            except asyncio.CancelledError:
+                if not driver.cancelled():
+                    raise
+
+
+def _stream_with_disconnect(
+    response: StreamingResponse, receive: Receive
+) -> Callable[[Send], Awaitable[None]]:
+    original = response.stream_response
+
+    async def stream(send: Send) -> None:
+        # ASGI 2.4 responses need not listen for disconnect themselves. Keep a
+        # cooperative generator cancellable even while it awaits the next chunk.
+        with anyio.CancelScope() as scope:
+
+            async def disconnected() -> None:
+                try:
+                    await response.listen_for_disconnect(receive)
+                finally:
+                    scope.cancel()
+
+            listener = asyncio.create_task(disconnected())
+            try:
+                await original(send)
+            finally:
+                listener.cancel()
+                with anyio.CancelScope(shield=True):
+                    outcomes = await asyncio.gather(listener, return_exceptions=True)
+                error = outcomes[0]
+                if isinstance(error, BaseException) and not isinstance(
+                    error, asyncio.CancelledError
+                ):
+                    raise error
+
+    return stream
+
+
+def _custom_response(response: Any) -> Any:
+    if isinstance(response, StreamingResponse):
+        iterator = response.body_iterator
+        # Starlette wraps synchronous content in this async generator. Keep
+        # its AnyIO-shielded thread work on the original cancellation path.
+        if isasyncgen(iterator) and iterator.ag_code is iterate_in_threadpool.__code__:
+            return response
+        stream = _iterate_custom_response(aiter(iterator))
+        request = _custom_request.get()
+        request.streams.append(stream)
+        response.body_iterator = stream
+        if request.disconnect_receive is not None:
+            setattr(
+                response,
+                "stream_response",
+                _stream_with_disconnect(response, request.disconnect_receive),
+            )
+    return response
+
+
 def _async_custom_endpoint(method: Callable) -> Callable:
     @wraps(method)
     async def invoke(*args, **kwargs):
         request = _custom_request.get()
         request.endpoint = asyncio.current_task()
         try:
-            return await method(*args, **kwargs)
+            return _custom_response(await method(*args, **kwargs))
         finally:
             request.endpoint = None
+
+    return invoke
+
+
+def _sync_custom_endpoint(method: Callable) -> Callable:
+    @wraps(method)
+    def invoke(*args, **kwargs):
+        return _custom_response(method(*args, **kwargs))
 
     return invoke
 
@@ -107,6 +266,8 @@ class RESTServer:
                     # Preserve the bound endpoint used by route removal and the
                     # signature FastAPI already resolved for dependency injection.
                     route.dependant.call = _async_custom_endpoint(handler_method)
+                else:
+                    route.dependant.call = _sync_custom_endpoint(handler_method)
                 route.app = self._track_inference_response(
                     self._track_custom_request(owner, route.app)
                 )
@@ -144,14 +305,33 @@ class RESTServer:
     def _track_custom_request(self, owner: ModelLoadOwner, app: ASGIApp) -> ASGIApp:
         async def tracked(scope: Scope, receive: Receive, send: Send) -> None:
             admission = self._data_plane._model_registry._admission
-            cancellation = _CustomRequestCancellation()
+            version = scope.get("asgi", {}).get("spec_version", "2.0")
+            disconnect_receive = None
+            if tuple(map(int, version.split("."))) >= (2, 4):
+                headers = dict(scope.get("headers", ()))
+                empty_body = headers.get(b"content-length") == b"0" or (
+                    scope.get("http_version", "1.1") in {"1.0", "1.1"}
+                    and b"content-length" not in headers
+                    and b"transfer-encoding" not in headers
+                )
+                monitor = _CustomStreamReceive(receive, empty_body)
+                receive = monitor
+                disconnect_receive = monitor.disconnect
+            cancellation = _CustomRequestCancellation(disconnect_receive)
             token = _custom_request.set(cancellation)
             try:
                 model = owner.model
                 with cancellation.scope, admission.accept(
                     model, model.name, model.version
                 ):
-                    await app(scope, receive, send)
+                    try:
+                        await app(scope, receive, send)
+                    finally:
+                        # A disconnect can happen while the iterator is suspended
+                        # at yield, rather than inside its next-chunk await.
+                        with anyio.CancelScope(shield=True):
+                            for stream in cancellation.streams:
+                                await stream.aclose()
             finally:
                 _custom_request.reset(token)
 

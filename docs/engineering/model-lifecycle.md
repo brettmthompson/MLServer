@@ -56,7 +56,7 @@ owned tasks and identity checks; there is no central state-machine engine.
                          mutation accepted
                                |
                                v
-                    close affected admissions
+                    close requested target admissions
                                |
                                v
                     wait for accepted inference ---- drain expires ---> keep busy instance
@@ -69,7 +69,11 @@ owned tasks and identity checks; there is no central state-machine engine.
              failure / deadline        preparation succeeds
                      |                         |
                      v                         v
-              retire candidate          publish candidate [COMMIT]
+              retire candidate          drain redirected target
+                     |                  (if discovered during load)
+                     |                         |
+                     |                         v
+                     |                  publish candidate [COMMIT]
                      |                         |
                      v                         v
                owned cleanup           cleanup displaced instance
@@ -88,10 +92,10 @@ can leave the caller while a retained owner continues preparing, reconciling or
 cleaning. A failed pool close has a recorded terminal result, rather than the
 local model cleanup retry shown above.
 
-During replacement preparation the old frontend instance stays selected with
-inference admissions closed. A fresh candidate may have a not-ready loading entry.
-Candidate cleanup waits for
-its owned preparation to settle; a deadline does not skip that dependency.
+During replacement preparation the requested old frontend instance stays selected
+with inference admissions closed. A fresh candidate may have a not-ready loading
+entry. Candidate cleanup waits for its owned preparation to settle; a deadline does
+not skip that dependency.
 Explicit unload or a later replacement retires a committed instance through the
 same owned-cleanup path. Worker routing eligibility is a separate dimension.
 
@@ -112,10 +116,14 @@ its frontend hook remains staged until subsequent hooks/preparation succeed.
 Successful preparation marks the model ready and makes committed settings
 eligible for later replay.
 
-For a replacement, accepted inference drains before the candidate prepares.
-At publication the prepared replacement becomes selected before old-model
-cleanup. Worker preparation and worker publication are distinct: prepared worker
-replacements remain staged until the frontend sends the old-generation unload.
+For a replacement, inference accepted against the requested target drains before
+the candidate prepares. A load hook or the runtime's `load()` can change the
+candidate's version and displace another registered instance. That target drains
+when the redirection is discovered, possibly after runtime preparation, and always
+before publication. At publication the prepared replacement becomes selected
+before old-model cleanup. Worker preparation and worker publication are distinct:
+prepared worker replacements remain staged until the frontend sends the
+old-generation unload.
 New inference becomes eligible after the pool confirms the worker switch, including
 when the lifecycle caller has already reached its deadline.
 Precommit failure discards only the candidate and preserves the previous committed
@@ -144,6 +152,10 @@ actual outcome. Accepted inference is never replayed on a replacement.
 Supported REST, gRPC, optimized worker paths, and model-registered custom routes
 use these rules. In-process cooperative predictions receive cancellation. A stream
 advances and closes in one task, retaining its model through generator cleanup.
+This also applies to async iterators returned in a custom REST
+`StreamingResponse`: response cancellation reaches cooperative generation once,
+while iterator cleanup stays owned after the HTTP waiter ends. Starlette
+thread-backed response iterators retain their shielded thread behavior.
 Framework threads remain owned until they return. A runtime can retain detached
 native work with `finish_inference` while handling managed inference.
 
@@ -153,7 +165,10 @@ defaulting to 60 seconds. At expiry, admitted REST response waiters are cancelle
 and transport shutdown proceeds while unfinished execution remains owned.
 The server stops gRPC and REST, joins accepted startup loads, closes inference
 pools, then stops metrics. Startup loads that defer cancellation remain owned
-until they settle. The inference drain deadline is independent of the model
+until they settle. The active `start()` call also joins the shutdown invocation
+before returning, so the CLI event loop cannot cancel pool close after the
+transports finish. This joins the invocation completion, not the entire task of a
+direct `stop()` caller. The inference drain deadline is independent of the model
 lifecycle deadline. See the [API policy](api.md#draining-inference-during-model-changes-and-shutdown).
 
 ## Worker updates, recovery and retirement
@@ -259,6 +274,9 @@ ordering. The main starting points are:
 | Boundary | Tests |
 | --- | --- |
 | Accepted inference, cancellation, transport settlement, custom routes and shutdown drain | `tests/test_inference_drain.py` and `tests/test_lifecycle_ownership.py` |
+| Custom async response cleanup, disconnects, and lazy request bodies | `tests/test_custom_stream_lifetime.py` |
+| Signal shutdown ownership and CLI child/semaphore completion | `tests/test_server.py` and `tests/cli/test_start.py` |
+| Queue exit before/after waiter registration and terminal error preservation | `tests/parallel/test_zmq_queued_send.py` |
 | Local preparation, wrapper substitution, publication and failed cleanup | `tests/test_lifecycle_ownership.py` |
 | Partial worker acknowledgement, late settlement and exact-version rollback | `tests/parallel/test_lifecycle_recovery.py` |
 | Pool activation and partially acquired replacement workers | `tests/parallel/test_construction_ownership.py`, `test_replacement_ownership.py`, `test_no_pid_ownership.py` |
@@ -491,9 +509,11 @@ draining uses `shutdown_drain_timeout`. Worker shutdown uses
 `parallel_workers_timeout` for graceful stop, then kill and bounded join. A worker
 reference is retained if exit cannot be confirmed. These are cooperative Python
 deadlines, not hard interruption of blocking native code or extension hooks.
-Normal server shutdown and startup-error cleanup await registry close. Explicit
-cancellation of the close waiter was the interrupted-close reproduction; that
-probe did not establish a failure of normal, uninterrupted server shutdown.
+Normal server shutdown and startup-error cleanup await registry close. The
+signal-driven CLI path retains shutdown ownership through startup settlement
+and final pool cleanup, even when the transport tasks have already finished.
+Direct cancellation of a close waiter is tested separately from normal SIGTERM
+shutdown and its process/semaphore cleanup.
 
 Worker restart and recovery tasks use an explicit independent timeout context.
 Awaited nested operations retain the existing shared timeout. Extension authors

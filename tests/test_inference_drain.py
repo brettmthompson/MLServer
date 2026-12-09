@@ -16,6 +16,7 @@ from starlette.requests import ClientDisconnect
 from mlserver.grpc.converters import ModelInferRequestConverter
 from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
 from mlserver.handlers.custom import custom_handler
+from mlserver.batching.adaptive import AdaptiveBatcher
 from mlserver.inference_lifetime import finish_inference
 from mlserver.model import MLModel
 from mlserver.parallel.dispatcher import Dispatcher
@@ -108,6 +109,8 @@ async def test_live_reload_drains_accepted_worker_requests(
             inference = f"/v2/models/{old.name}/infer"
             instance = await registry.get_model(old.name)
             assert isinstance(instance, ParallelModel)
+            if mode == "batched":
+                assert AdaptiveBatcher.get_batcher(instance) is not None
             dispatcher = instance._dispatcher
 
             async def pause_before_worker_swap(model):
@@ -162,12 +165,14 @@ async def test_live_reload_drains_accepted_worker_requests(
 
                         replies = [
                             reply
-                            async for reply in grpc_client.ModelStreamInfer(frames())
+                            async for reply in grpc_client.ModelStreamInfer(
+                                frames(), timeout=15
+                            )
                         ]
                         assert len(replies) == 1
                         reply = replies[0]
                     else:
-                        reply = await grpc_client.ModelInfer(frame)
+                        reply = await grpc_client.ModelInfer(frame, timeout=15)
                     return reply.id, reply.outputs[0].name
                 if mode == "sse":
                     response = await send(inference + "_stream", payload)
@@ -193,7 +198,7 @@ async def test_live_reload_drains_accepted_worker_requests(
                     if mode == "batched" and before_send.is_set():
                         assert not dispatcher._executions
                         break
-                    if (tmp_path / "entered").exists():
+                    if mode != "batched" and (tmp_path / "entered").exists():
                         break
                     if prediction.done():
                         response = prediction.result()
@@ -1042,6 +1047,8 @@ async def test_custom_rest_thread_stays_owned_after_cancellation(
                         pytest.fail("Model unloaded while its thread was running")
                     await asyncio.sleep(0)
             assert registry._admission.has_pending
+            done, _ = await asyncio.wait((mutation,), timeout=0.03)
+            assert not done, "Model unloaded while its custom-route thread was running"
             release.set()
             await asyncio.wait_for(exited.wait(), 5)
             await asyncio.wait_for(mutation, 5)
@@ -1098,7 +1105,7 @@ async def test_worker_request_serialization_failure_releases_admission(
 @pytest.mark.usefixtures("prometheus_registry")
 @pytest.mark.parametrize("transport", ["queue", "zmq"])
 async def test_worker_response_serialization_failure_settles_only_its_request(
-    _mlserver_settings, sum_model_settings, inference_request, transport
+    _mlserver_settings, sum_model_settings, inference_request, transport, tmp_path
 ):
     settings = _mlserver_settings
     settings.parallel_workers = 1
@@ -1106,26 +1113,47 @@ async def test_worker_response_serialization_failure_settles_only_its_request(
     sum_model_settings.implementation = ControlledSumModel
     sum_model_settings.max_batch_size = 0
     sum_model_settings.max_batch_time = 0
-    sum_model_settings.parameters.extra = {"unserializable_response": "bad-result"}
+    sum_model_settings.parameters.extra = {
+        "unserializable_response": "bad-result",
+        "runtime_predict_barrier": str(tmp_path),
+    }
     server = MLServer(settings)
     startup = asyncio.create_task(server.start([sum_model_settings]))
+    healthy = None
     try:
         await wait_for_startup(server, startup)
         registry = server._model_registry
         model = await registry.get_model(sum_model_settings.name)
         assert isinstance(model, ParallelModel)
         (worker,) = model._dispatcher._workers.values()
+        payload = inference_request.model_copy(deep=True)
+        payload.id = "healthy-request"
+        payload.inputs[0].data.root[0] = BLOCKED_PREDICTION_VALUE
+        healthy = asyncio.create_task(server._data_plane.infer(payload, model.name))
+        async with asyncio.timeout(5):
+            while not (tmp_path / "entered").exists():
+                if healthy.done():
+                    await healthy
+                    pytest.fail("healthy request did not enter the worker barrier")
+                await asyncio.sleep(0.01)
         invalid = inference_request.model_copy(update={"id": "bad-result"})
         with pytest.raises(WorkerError, match="Could not serialize response"):
             await asyncio.wait_for(server._data_plane.infer(invalid, model.name), 5)
-        response = await asyncio.wait_for(
-            server._data_plane.infer(inference_request, model.name), 5
-        )
-        assert response.outputs
+        assert not healthy.done()
+        assert len(model._dispatcher._executions) == 1
+        (tmp_path / "release").touch()
+        response = await asyncio.wait_for(healthy, 5)
+        assert response.id == payload.id
+        expected = await SumModel(sum_model_settings).predict(payload)
+        assert response.outputs == expected.outputs
         assert tuple(model._dispatcher._workers.values()) == (worker,)
         assert worker.is_alive()
         assert not model._dispatcher._executions
         await asyncio.wait_for(registry.unload(model.name), 5)
     finally:
+        (tmp_path / "release").touch()
+        if healthy is not None:
+            healthy.cancel()
+            await asyncio.gather(healthy, return_exceptions=True)
         await server.stop()
         await asyncio.gather(startup, return_exceptions=True)

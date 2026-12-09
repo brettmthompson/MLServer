@@ -23,6 +23,7 @@ class MLServer:
         self._settings = settings
         self._live: bool = False
         self._stop_task: asyncio.Task | None = None
+        self._stop_result: asyncio.Future[None] | None = None
         self._shutdown_deadline: float | None = None
         self._shutdown_complete = False
         self._startup_model_tasks: list[asyncio.Task] = []
@@ -122,6 +123,7 @@ class MLServer:
         self._shutdown_deadline = None
         self._shutdown_complete = False
         self._model_registry._admission.closed = False
+        self._stop_result = None
 
         try:
             log_runtime_security_mode()
@@ -173,6 +175,7 @@ class MLServer:
 
             # Then await the server tasks throughout the lifetime of MLServer
             await asyncio.gather(*self._server_tasks)
+            await self._wait_for_shutdown()
         except (Exception, asyncio.CancelledError) as start_error:
             if isinstance(start_error, asyncio.CancelledError):
                 logger.info("Server startup was cancelled. Shutting down...")
@@ -184,13 +187,34 @@ class MLServer:
                 if self._live:
                     await self.stop()
                 elif self._stop_task is not None:
-                    await self._stop_task
+                    await self._wait_for_shutdown()
             except (Exception, asyncio.CancelledError):
                 logger.error("Failed while shutting down after startup failure")
             raise
         finally:
             self._startup_model_tasks.clear()
             self._server_tasks.clear()
+
+    async def _wait_for_shutdown(self) -> None:
+        owner = self._stop_result
+        if owner is None or self._stop_task is asyncio.current_task():
+            return
+        cancelled = None
+        while not owner.done():
+            try:
+                await asyncio.shield(owner)
+            except asyncio.CancelledError as error:
+                # Returning from start() ends the CLI's asyncio.run(). Keep its
+                # independent signal shutdown alive even if start is cancelled.
+                cancelled = error
+            except Exception:
+                break
+        if cancelled is not None:
+            try:
+                owner.result()
+            finally:
+                raise cancelled
+        owner.result()
 
     async def add_custom_handlers(self, model: MLModel) -> MLModel:
         await self._rest_server.add_custom_handlers(model)
@@ -232,6 +256,8 @@ class MLServer:
         if self._stop_task is not None:
             logger.info("Server shutdown already in progress...")
             return
+        result: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._stop_result = result
         try:
             self._stop_task = asyncio.current_task()
             admission = self._model_registry._admission
@@ -269,7 +295,15 @@ class MLServer:
                 *startup_tasks, *self._server_tasks, return_exceptions=True
             )
             self._shutdown_complete = cleanup_succeeded
+        except BaseException as error:
+            result.set_exception(error)
+            # Keep the result available to start(), including when no joiner
+            # was waiting at the instant shutdown failed.
+            result.exception()
+            raise
         finally:
+            if not result.done():
+                result.set_result(None)
             self._stop_task = None
 
     async def _stop_resources(self, sig: int | None = None):

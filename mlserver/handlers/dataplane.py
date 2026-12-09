@@ -124,6 +124,8 @@ class DataPlane:
 
         # Fetch models from the registry
         models = list(await self._model_registry.get_models())
+        if self._model_registry._admission.closed:
+            return False
 
         # Apply empty readiness mode based on setting
         if not models:
@@ -236,8 +238,10 @@ class DataPlane:
         pull = asyncio.Event()
         ended = object()
         replies: asyncio.Queue[object] = asyncio.Queue()
+        closing = False
 
         async def drive_stream() -> None:
+            nonlocal closing
             # A generator can hold a task-local timeout or cancellation scope
             # across yields. Advance and close it in the same task.
             stream = aiter(model.predict_stream(payloads_decorated))
@@ -251,6 +255,7 @@ class DataPlane:
                         return
                     replies.put_nowait(prediction)
             finally:
+                closing = True
                 try:
                     close = getattr(stream, "aclose", None)
                     if close is not None:
@@ -276,9 +281,10 @@ class DataPlane:
             await driver
         finally:
             if not driver.done():
-                # Interrupt cooperative waits. Native work with its own
-                # inference owner can continue after the stream task exits.
-                driver.cancel()
+                # Interrupt response production, but let explicit iterator
+                # cleanup finish under the driver's existing inference owner.
+                if not closing:
+                    driver.cancel()
                 try:
                     await asyncio.shield(driver)
                 except asyncio.CancelledError:

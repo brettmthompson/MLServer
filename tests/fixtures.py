@@ -73,6 +73,17 @@ BLOCKED_PREDICTION_VALUE = 987654
 class ControlledSumModel(SumModel):
     """Sum runtime with opt-in controls for W3 worker and publication tests."""
 
+    async def load(self) -> bool:
+        params = self.settings.parameters
+        extra = (params.extra or {}) if params else {}
+        barrier = extra.get("runtime_load_barrier")
+        if barrier:
+            path = Path(barrier)
+            (path / "entered").touch()
+            while not (path / "release").exists():
+                await asyncio.sleep(0.01)
+        return await super().load()
+
     async def predict(self, payload: InferenceRequest) -> InferenceResponse:
         params = self.settings.parameters
         extra = (params.extra or {}) if params else {}

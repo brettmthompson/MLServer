@@ -209,7 +209,139 @@ async def test_completed_shutdown_does_not_repeat_expired_drain(
 
     drain = mocker.patch.object(admission, "shutdown", side_effect=blocked_drain)
     close = mocker.patch.object(server, "_stop_resources")
-    await server.stop()
-    await server.stop()
+    await asyncio.wait_for(server.stop(), 5)
+    await asyncio.wait_for(server.stop(), 5)
     drain.assert_awaited_once()
     close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("cancel_start", [False, True])
+@pytest.mark.parametrize("load_fails", [False, True])
+async def test_start_joins_signal_shutdown_after_startup_settles(
+    mocker, prometheus_registry, sum_model_settings, cancel_start, load_fails
+):
+    from mlserver.utils import defer_cancellation
+
+    server = MLServer(Settings(parallel_workers=0))
+    loading, finish_load = asyncio.Event(), asyncio.Event()
+    transports_done, closing, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    cleaned = asyncio.Event()
+    error = ValueError("startup preparation failed")
+
+    @defer_cancellation(timeout=5)
+    async def load(_):
+        loading.set()
+        await finish_load.wait()
+        if load_fails:
+            raise error
+
+    async def transport():
+        await transports_done.wait()
+
+    async def cleanup(_sig=None):
+        transports_done.set()
+        await asyncio.gather(*server._startup_model_tasks, return_exceptions=True)
+        closing.set()
+        await release.wait()
+        cleaned.set()
+
+    mocker.patch.object(server._model_registry, "load", new=load)
+    mocker.patch.object(server, "_stop_resources", new=cleanup)
+    for component in (server._rest_server, server._grpc_server, server._metrics_server):
+        if component is not None:
+            mocker.patch.object(component, "start", new=transport)
+    start = asyncio.create_task(server.start([sum_model_settings]))
+    stop = None
+    try:
+        await asyncio.wait_for(loading.wait(), 5)
+        stop = asyncio.create_task(server.stop())
+        await asyncio.wait_for(transports_done.wait(), 5)
+        finish_load.set()
+        await asyncio.wait_for(closing.wait(), 5)
+        if cancel_start:
+            start.cancel()
+            await asyncio.sleep(0)
+            start.cancel()
+        done, _ = await asyncio.wait((start,), timeout=0.03)
+        assert not done
+        assert not stop.done()
+        assert not cleaned.is_set()
+        release.set()
+        if load_fails:
+            with pytest.raises(ValueError) as failure:
+                await asyncio.wait_for(start, 5)
+            assert failure.value is error
+        elif cancel_start:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(start, 5)
+        else:
+            await asyncio.wait_for(start, 5)
+        await asyncio.wait_for(stop, 5)
+        assert cleaned.is_set()
+    finally:
+        finish_load.set()
+        transports_done.set()
+        release.set()
+        await asyncio.gather(
+            *(task for task in (start, stop) if task is not None),
+            return_exceptions=True,
+        )
+
+
+async def test_shutdown_join_cannot_await_itself(prometheus_registry):
+    server = MLServer(Settings(parallel_workers=0))
+    server._stop_task = asyncio.current_task()
+    server._stop_result = asyncio.get_running_loop().create_future()
+    try:
+        await server._wait_for_shutdown()
+    finally:
+        server._stop_result.cancel()
+        server._stop_task = None
+        await server.stop()
+
+
+async def test_start_reports_cancelled_signal_shutdown(mocker, prometheus_registry):
+    server = MLServer(Settings(parallel_workers=0))
+    transports_done, closing, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    async def transport():
+        await transports_done.wait()
+
+    async def cleanup(_sig=None):
+        transports_done.set()
+        closing.set()
+        await release.wait()
+
+    for component in (server._rest_server, server._grpc_server, server._metrics_server):
+        if component is not None:
+            mocker.patch.object(component, "start", new=transport)
+    mocker.patch.object(server, "_stop_resources", new=cleanup)
+    start = asyncio.create_task(server.start())
+    stop = None
+    try:
+        async with asyncio.timeout(5):
+            while not server._data_plane.is_startup_complete:
+                await asyncio.sleep(0)
+        stop = asyncio.create_task(server.stop())
+        await asyncio.wait_for(closing.wait(), 5)
+        stop.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(stop, 5)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(start, 5)
+    finally:
+        release.set()
+        transports_done.set()
+        await asyncio.gather(
+            *(task for task in (start, stop) if task is not None),
+            return_exceptions=True,
+        )
+        await server.stop()

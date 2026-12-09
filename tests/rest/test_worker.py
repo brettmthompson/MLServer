@@ -63,7 +63,9 @@ def worker_data_plane(
     metric_value_class: None,
     prometheus_registry: CollectorRegistry,
 ) -> DataPlane:
-    return DataPlane(settings, model_registry, inference_metrics=False)
+    return DataPlane(
+        settings, model_registry, inference_metrics=False, track_inference=False
+    )
 
 
 def request(body: bytes, headers: dict[str, str] | None = None) -> Request:

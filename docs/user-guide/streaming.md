@@ -47,3 +47,12 @@ coroutine cancellation, such as a prediction or cleanup offloaded with
 until that work settles. The built-in streaming fallback uses the same
 cancellation and execution ownership as `predict`. Worker-backed predictions
 remain tracked by the dispatcher until execution settles.
+
+Async iterators returned by model-registered custom REST endpoints in a
+`StreamingResponse` follow the same cleanup ownership rule. Cancelling the HTTP
+request or disconnecting cancels cooperative generation; model unload or
+replacement still waits for iterator cleanup. Synchronous response iterators keep
+Starlette's shielded thread behavior. Disconnect monitoring begins once the request
+body has been consumed, preserving lazy request-body reads. Detached native work
+inside an async iterator
+still needs `finish_inference` when it can outlive coroutine cancellation.
