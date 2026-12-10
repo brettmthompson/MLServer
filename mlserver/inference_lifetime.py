@@ -273,9 +273,7 @@ class InferenceAdmission:
 
     @staticmethod
     def _reserve(model: "MLModel", capacity: InferenceCapacity) -> Callable[[], None]:
-        from .parallel.model import ParallelModel
-
-        pool = model._dispatcher if isinstance(model, ParallelModel) else None
+        pool = model._dispatcher
         capacity.acquire(pool)
         reservation = current_input.get()
         if reservation is not None and not reservation.retain():

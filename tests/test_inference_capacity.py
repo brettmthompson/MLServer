@@ -5,6 +5,7 @@ import multiprocessing
 import struct
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Literal
 from weakref import ref
 
 import grpc
@@ -24,9 +25,12 @@ from mlserver.grpc.dataplane_pb2_grpc import GRPCInferenceServiceStub
 from mlserver.inference_capacity import bind_input
 from mlserver.inference_lifetime import finish_inference
 from mlserver.metrics.prometheus import PROMETHEUS_MULTIPROC_DIR
+from mlserver.model import MLModel
 from mlserver.parallel.messages import ModelResponseMessage
 from mlserver.parallel.model import ParallelModel
+from mlserver.parallel.registry import _get_environment_hash, _set_environment_hash
 from mlserver.server import MLServer
+from mlserver.settings import ModelSettings, Settings
 from mlserver.types import InferenceRequest, InferenceResponse
 
 from .fixtures import BLOCKED_PREDICTION_VALUE, ControlledSumModel
@@ -216,6 +220,184 @@ async def test_cancelled_worker_request_stays_charged(
         await asyncio.gather(startup, return_exceptions=True)
 
 
+@pytest.mark.usefixtures("isolated_worker_state", "prometheus_registry")
+@pytest.mark.parametrize("transport", ["queue", "zmq"])
+@pytest.mark.parametrize("same_pool", [True, False], ids=["shared", "independent"])
+@pytest.mark.parametrize("wrapped", [True, False], ids=["wrapped", "unwrapped"])
+@pytest.mark.parametrize("bounded", [True, False], ids=["bounded", "unlimited"])
+async def test_worker_pool_limit_survives_load_hook_substitution(
+    _mlserver_settings: Settings,
+    sum_model_settings: ModelSettings,
+    inference_request: InferenceRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    transport: Literal["queue", "zmq"],
+    same_pool: bool,
+    wrapped: bool,
+    bounded: bool,
+) -> None:
+    settings = _mlserver_settings
+    settings.parallel_workers = 1
+    settings.parallel_inference_transport = transport
+    if bounded:
+        settings.inference_max_outstanding_per_pool = 1
+        settings.inference_max_input_bytes = 1024
+        settings.inference_input_budget_bytes = 2048
+    first = sum_model_settings
+    first.implementation = ControlledSumModel
+    first.max_batch_size = first.max_batch_time = 0
+    assert first.parameters is not None
+    first.parameters.extra = {"runtime_predict_barrier": str(tmp_path)}
+    second = first.model_copy(deep=True)
+    second.name = "peer-model"
+    assert second.parameters is not None
+    second.parameters.extra = {}
+    if not same_pool:
+        second.parameters.inference_pool_gid = "peer-pool"
+    server = MLServer(settings)
+    registry = server._model_registry
+    admission = registry._admission
+    capacity = admission.capacity
+    prepared: dict[str, ParallelModel] = {}
+
+    async def substitute(model: MLModel) -> MLModel:
+        assert isinstance(model, ParallelModel)
+        prepared[model.name] = model
+        if not wrapped or (same_pool and model.name == second.name):
+            return model
+
+        wrapper = MLModel(model.settings)
+        monkeypatch.setattr(wrapper, "load", model.load)
+        monkeypatch.setattr(wrapper, "unload", model.unload)
+        monkeypatch.setattr(wrapper, "predict", model.predict)
+        _set_environment_hash(wrapper, _get_environment_hash(model))
+        return wrapper
+
+    monkeypatch.setattr(
+        registry, "_on_model_load", [*registry._on_model_load, substitute]
+    )
+    startup = asyncio.create_task(server.start([first, second]))
+    held = None
+    try:
+        await wait_for_startup(server, startup, wait_for_grpc=True)
+        published = await registry.get_model(first.name)
+        peer = await registry.get_model(second.name)
+        assert (published is prepared[first.name]) is (not wrapped)
+        assert (peer is prepared[second.name]) is (not wrapped or same_pool)
+        dispatcher = prepared[first.name]._dispatcher
+        assert (dispatcher is prepared[second.name]._dispatcher) is same_pool
+        body = inference_request.model_dump(mode="json")
+        held_input = inference_request.model_copy(deep=True)
+        held_input.inputs[0].data.root[0] = BLOCKED_PREDICTION_VALUE
+        first_path = f"/v2/models/{first.name}/infer"
+        peer_path = f"/v2/models/{second.name}/infer"
+        peer_request = ModelInferRequestConverter.from_types(
+            inference_request, second.name
+        )
+        async with AsyncClient(
+            transport=ASGITransport(app=server._rest_server._app),
+            base_url="http://test",
+        ) as http, aio.insecure_channel(f"{settings.host}:{settings.grpc_port}") as ch:
+            stub = GRPCInferenceServiceStub(ch)
+            held = asyncio.create_task(
+                http.post(first_path, json=held_input.model_dump(mode="json"))
+            )
+            async with asyncio.timeout(5):
+                while not (tmp_path / "entered").exists():
+                    if held.done():
+                        pytest.fail(
+                            f"Worker prediction did not enter: {(await held).text}"
+                        )
+                    await asyncio.sleep(0.01)
+            (message_id,) = dispatcher._executions
+            if capacity is not None:
+                assert capacity.snapshot() == (1024, 0, 1, 0)
+            async with asyncio.timeout(5):
+                rest = await http.post(peer_path, json=body)
+            if bounded and same_pool:
+                assert rest.status_code == 429, rest.text
+                assert rest.json()["error"] == "Inference work capacity exhausted"
+            else:
+                assert rest.status_code == 200, rest.text
+                assert rest.json()["model_name"] == second.name
+                assert rest.json()["outputs"][0]["data"] == [6]
+
+            held.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await held
+            async with asyncio.timeout(5):
+                await asyncio.gather(
+                    *server._rest_server._inference_handlers, return_exceptions=True
+                )
+            assert message_id in dispatcher._executions
+            if bounded and same_pool:
+                with pytest.raises(aio.AioRpcError) as rejected:
+                    await stub.ModelInfer(peer_request, timeout=5)
+                assert rejected.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+                assert rejected.value.details() == "Inference work capacity exhausted"
+            else:
+                result = await stub.ModelInfer(peer_request, timeout=5)
+                assert result.model_name == second.name
+                assert ModelInferResponseConverter.to_types(result).outputs[
+                    0
+                ].data.root == [6]
+
+            peer_admissions = 0 if same_pool else 2
+            if capacity is not None:
+                if same_pool:
+                    # The client can observe the gRPC abort before the handler
+                    # exits and releases the rejected call's input reservation.
+                    async with asyncio.timeout(5):
+                        while capacity.snapshot()[1]:
+                            await asyncio.sleep(0.01)
+                assert capacity.snapshot() == (
+                    1024,
+                    0,
+                    1 + peer_admissions,
+                    peer_admissions,
+                )
+            (tmp_path / "release").touch()
+            await asyncio.wait_for(admission.wait_for_cleanup(), 5)
+            assert message_id not in dispatcher._executions
+            if capacity is not None:
+                settled = (0, 0, 1 + peer_admissions, 1 + peer_admissions)
+                assert capacity.snapshot() == settled
+                dispatcher._resolve_response(ModelResponseMessage(id=message_id))
+                assert capacity.snapshot() == settled
+
+            replacement = await registry.load(first.model_copy(deep=True))
+            assert replacement is not published
+            assert prepared[first.name]._dispatcher is dispatcher
+            async with asyncio.timeout(5):
+                recovered = await http.post(first_path, json=body)
+            assert recovered.status_code == 200, recovered.text
+            assert recovered.json()["outputs"][0]["data"] == [6]
+            await registry.unload(first.name)
+            await registry.unload(second.name)
+            assert not await registry.get_models()
+            assert not admission.has_pending
+            if capacity is not None:
+                assert capacity.snapshot() == (
+                    0,
+                    0,
+                    2 + peer_admissions,
+                    2 + peer_admissions,
+                )
+    finally:
+        (tmp_path / "release").touch()
+        if held is not None:
+            held.cancel()
+            await asyncio.gather(held, return_exceptions=True)
+        try:
+            for model in await registry.get_models():
+                await registry.unload_version(model.name, model.version)
+        finally:
+            try:
+                await server.stop()
+            finally:
+                await asyncio.gather(startup, return_exceptions=True)
+
+
 @pytest.mark.usefixtures("prometheus_registry")
 async def test_local_execution_retains_work_slot(
     settings, sum_model_settings, inference_request, monkeypatch
@@ -241,7 +423,12 @@ async def test_local_execution_retains_work_slot(
     operation = asyncio.create_task(
         server._data_plane.infer(inference_request, model.name)
     )
+    local_peer = sum_model_settings.model_copy(deep=True)
+    local_peer.name = "local-peer"
+    local_peer_loaded = False
     try:
+        await server._model_registry.load(local_peer)
+        local_peer_loaded = True
         await wait_for_event_or_task(entered, operation)
         operation.cancel()
         await asyncio.gather(operation, return_exceptions=True)
@@ -255,6 +442,8 @@ async def test_local_execution_retains_work_slot(
             assert "mlserver_inference_settled_total 0.0" in metrics
             with pytest.raises(InferenceOverloaded):
                 await server._data_plane.infer(inference_request, model.name)
+            with pytest.raises(InferenceOverloaded):
+                await server._data_plane.infer(inference_request, local_peer.name)
             release.set()
             await asyncio.wait_for(
                 server._model_registry._admission.wait_for_cleanup(), 5
@@ -264,11 +453,18 @@ async def test_local_execution_retains_work_slot(
             assert "mlserver_inference_admitted_total 1.0" in metrics
             assert "mlserver_inference_settled_total 1.0" in metrics
         assert (await server._data_plane.infer(inference_request, model.name)).outputs
+        assert (
+            await server._data_plane.infer(inference_request, local_peer.name)
+        ).outputs
     finally:
         release.set()
         operation.cancel()
         await asyncio.gather(operation, return_exceptions=True)
-        await server._model_registry.unload(model.name)
+        try:
+            await server._model_registry.unload(model.name)
+        finally:
+            if local_peer_loaded:
+                await server._model_registry.unload(local_peer.name)
 
 
 @pytest.mark.usefixtures("prometheus_registry")
