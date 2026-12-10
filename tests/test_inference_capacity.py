@@ -148,6 +148,8 @@ async def test_cancelled_worker_request_stays_charged(
     model_settings.max_batch_size = model_settings.max_batch_time = 0
     model_settings.parameters.extra = {"runtime_predict_barrier": str(tmp_path)}
     server = MLServer(settings)
+    capacity = server._model_registry._admission.capacity
+    assert capacity is not None
     other = model_settings.model_copy(deep=True)
     other.name = "independent-pool"
     other.parameters.inference_pool_gid = "independent-pool"
@@ -198,6 +200,9 @@ async def test_cancelled_worker_request_stays_charged(
                 with pytest.raises(aio.AioRpcError) as overloaded:
                     await stub.ModelInfer(request, timeout=5)
                 assert overloaded.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+                async with asyncio.timeout(5):
+                    while capacity.snapshot()[1]:
+                        await asyncio.sleep(0.01)
                 assert (await stub.ServerLive(pb.ServerLiveRequest(), timeout=5)).live
                 assert (await http.get("/v2/health/ready")).status_code == 200
                 independent = await http.post(
@@ -481,6 +486,8 @@ async def test_grpc_bounds_protobuf_input(
     settings.inference_max_input_bytes = request.ByteSize()
     settings.inference_input_budget_bytes = request.ByteSize()
     server = MLServer(settings)
+    capacity = server._model_registry._admission.capacity
+    assert capacity is not None
     startup = asyncio.create_task(server.start([sum_model_settings]))
     try:
         await wait_for_startup(server, startup, wait_for_grpc=True)
@@ -512,6 +519,9 @@ async def test_grpc_bounds_protobuf_input(
                 with pytest.raises(aio.AioRpcError) as oversized:
                     await stub.ModelInfer(large, timeout=5)
             assert oversized.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
+            async with asyncio.timeout(5):
+                while capacity.snapshot()[1]:
+                    await asyncio.sleep(0.01)
 
             # An invalid frame above the budget must be rejected before protobuf
             # parsing discovers the malformed bytes. A small invalid frame
@@ -537,6 +547,9 @@ async def test_grpc_bounds_protobuf_input(
                     else:
                         await ch.unary_unary(f"{service}/ModelInfer")(data, timeout=5)
                 assert invalid.value.code() == code
+                async with asyncio.timeout(5):
+                    while capacity.snapshot()[1]:
+                        await asyncio.sleep(0.01)
             assert (await stub.ModelInfer(request, timeout=5)).outputs
     finally:
         await server.stop()
@@ -841,6 +854,9 @@ async def test_grpc_deadline_retains_slot_until_real_worker_exit(
                 await stub.ModelInfer(request, timeout=3)
             assert full.value.code() == grpc.StatusCode.RESOURCE_EXHAUSTED
             assert full.value.details() == "Inference work capacity exhausted"
+            async with asyncio.timeout(5):
+                while capacity.snapshot()[1]:
+                    await asyncio.sleep(0.01)
             assert capacity.snapshot() == (1024, 0, 1, 0)
 
             (message_id,) = dispatcher._executions
