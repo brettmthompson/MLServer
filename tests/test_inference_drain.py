@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import grpc
 import pytest
 from grpc import aio
-from httpx import ASGITransport, AsyncClient, RemoteProtocolError
+from httpx import ASGITransport, AsyncClient, RemoteProtocolError, TransportError
 from starlette.requests import ClientDisconnect
 
 from mlserver.grpc.converters import ModelInferRequestConverter
@@ -30,13 +30,52 @@ from .fixtures import BLOCKED_PREDICTION_VALUE, ControlledSumModel, SumModel
 from .utils import wait_for_event_or_task
 
 
-async def wait_for_startup(server: MLServer, startup: asyncio.Task[None]) -> None:
-    async with asyncio.timeout(15):
+async def wait_for_startup(
+    server: MLServer,
+    startup: asyncio.Task[None],
+    *,
+    wait_for_grpc: bool = False,
+    timeout: float = 15,
+) -> None:
+    """Require model startup and live transports without retrying tested requests."""
+
+    async def ready() -> None:
         while not server._data_plane.is_startup_complete:
+            await asyncio.sleep(0.01)
+        settings = server._settings
+        async with AsyncClient(
+            base_url=f"http://{settings.host}:{settings.http_port}",
+            timeout=0.5,
+            trust_env=False,
+        ) as client:
+            while True:
+                try:
+                    response = await client.get("/v2/health/live")
+                except TransportError:
+                    pass
+                else:
+                    if response.status_code == 200:
+                        break
+                await asyncio.sleep(0.01)
+        if wait_for_grpc:
+            async with aio.insecure_channel(
+                f"{settings.host}:{settings.grpc_port}"
+            ) as channel:
+                await channel.channel_ready()
+
+    readiness = asyncio.create_task(ready())
+    try:
+        async with asyncio.timeout(timeout):
+            await asyncio.wait(
+                (startup, readiness), return_when=asyncio.FIRST_COMPLETED
+            )
             if startup.done():
                 await startup
                 pytest.fail("Server exited during startup")
-            await asyncio.sleep(0.01)
+            await readiness
+    finally:
+        readiness.cancel()
+        await asyncio.gather(readiness, return_exceptions=True)
 
 
 # Live worker replacement
@@ -99,7 +138,7 @@ async def test_live_reload_drains_accepted_worker_requests(
         async with AsyncClient(base_url=url) as http, aio.insecure_channel(
             f"{settings.host}:{settings.grpc_port}"
         ) as channel:
-            await wait_for_startup(server, startup)
+            await wait_for_startup(server, startup, wait_for_grpc=True)
             registry = server._model_registry
             await registry.load(other)
             grpc_client = GRPCInferenceServiceStub(channel)
@@ -486,6 +525,9 @@ async def test_shutdown_drains_or_ends_transport_waiting_for_native_work(
                     server._rest_server._server.started
                     and await server._data_plane.model_ready(sum_model_settings.name)
                 ):
+                    if startup.done():
+                        await startup
+                        pytest.fail("Server exited during startup")
                     await asyncio.sleep(0.01)
         else:
             await wait_for_startup(server, startup)
@@ -688,7 +730,7 @@ async def test_stream_cancellation_keeps_instance_through_generator_cleanup(
     monkeypatch.setattr(_StreamLifetime, "cancel", cancel)
     unload = None
     try:
-        await wait_for_startup(server, startup)
+        await wait_for_startup(server, startup, wait_for_grpc=protocol == "grpc")
         registry = server._model_registry
         model = await registry.get_model(sum_model_settings.name)
 
@@ -765,7 +807,7 @@ async def test_grpc_cancellation_reaches_cooperative_prediction(
     entered, cleaned = asyncio.Event(), asyncio.Event()
     release = asyncio.Event()
     try:
-        await wait_for_startup(server, startup)
+        await wait_for_startup(server, startup, wait_for_grpc=True)
         registry = server._model_registry
         model = await registry.get_model(sum_model_settings.name)
         predict = model.predict

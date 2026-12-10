@@ -3,7 +3,9 @@
 import asyncio
 import errno
 import os
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, aclosing
+from pathlib import Path
 from typing import BinaryIO
 
 import pytest
@@ -20,6 +22,8 @@ from mlserver.inference_lifetime import (
     inference_cleanup,
 )
 from mlserver.server import MLServer
+from mlserver.settings import ModelSettings, Settings
+from mlserver.types import InferenceRequest
 from .fixtures import SumModel
 from .test_inference_drain import wait_for_startup
 from .utils import wait_for_event_or_task
@@ -33,16 +37,16 @@ from .utils import wait_for_event_or_task
 @pytest.mark.parametrize("replace", [False, True], ids=["unload", "replace"])
 @pytest.mark.parametrize("protection", ["scope", "task"])
 async def test_generator_finalization_retains_descriptor(
-    _mlserver_settings,
-    sum_model_settings,
-    inference_request,
-    tmp_path,
-    monkeypatch,
-    entrypoint,
-    ending,
-    replace,
-    protection,
-):
+    _mlserver_settings: Settings,
+    sum_model_settings: ModelSettings,
+    inference_request: InferenceRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entrypoint: str,
+    ending: str,
+    replace: bool,
+    protection: str,
+) -> None:
     settings = _mlserver_settings
     settings.parallel_workers = 0
     settings.metrics_endpoint = None
@@ -54,6 +58,8 @@ async def test_generator_finalization_retains_descriptor(
     other.name = "unrelated"
     server = MLServer(settings)
     registry = server._model_registry
+    unload_hooks = registry._on_model_unload
+    assert isinstance(unload_hooks, list)
     plane = server._data_plane
     cleaning, released, cleaned, aborted, retired = (asyncio.Event() for _ in range(5))
     cancellation = asyncio.Event()
@@ -64,7 +70,7 @@ async def test_generator_finalization_retains_descriptor(
     startup = caller = mutation = None
     retirement_hook = None
 
-    def cancel(lifetime, driver):
+    def cancel(lifetime: _StreamLifetime, driver: asyncio.Task) -> None:
         cancellation_targets.append((lifetime, driver))
         cancel_stream(lifetime, driver)
         cancellation.set()
@@ -112,7 +118,9 @@ async def test_generator_finalization_retains_descriptor(
         try:
             if live:
                 startup = asyncio.create_task(server.start([model_settings, other]))
-                await wait_for_startup(server, startup)
+                await wait_for_startup(
+                    server, startup, wait_for_grpc=entrypoint == "grpc"
+                )
             else:
                 await registry.load(model_settings)
                 await registry.load(other)
@@ -126,7 +134,7 @@ async def test_generator_finalization_retains_descriptor(
                     retired.set()
                 return candidate
 
-            registry._on_model_unload.insert(0, check_retirement)
+            unload_hooks.insert(0, check_retirement)
             retirement_hook = check_retirement
 
             async def payloads():
@@ -182,7 +190,9 @@ async def test_generator_finalization_retains_descriptor(
                     )
                 )
                 assert result.status_code == 200
-                body = await stack.enter_async_context(aclosing(result.aiter_bytes()))
+                body = result.aiter_bytes()
+                assert isinstance(body, AsyncGenerator)
+                await stack.enter_async_context(aclosing(body))
                 assert await anext(body)
 
             if caller is not None:
@@ -258,6 +268,6 @@ async def test_generator_finalization_retains_descriptor(
             for resource in resources:
                 resource.close()
             if retirement_hook is not None:
-                registry._on_model_unload.remove(retirement_hook)
+                unload_hooks.remove(retirement_hook)
             for remaining in await registry.get_models():
                 await registry.unload(remaining.name)
