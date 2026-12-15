@@ -191,6 +191,22 @@ class MLServer:
             await asyncio.gather(*self._server_tasks)
             await self._wait_for_shutdown()
         except (Exception, asyncio.CancelledError) as start_error:
+            caller = asyncio.current_task()
+            interrupted = isinstance(start_error, asyncio.CancelledError) or getattr(
+                start_error, "_interrupted", False
+            )
+            if (
+                interrupted
+                and not self._live
+                and self._stop_result is not None
+                and caller is not None
+                and not caller.cancelling()
+            ):
+                # stop() interrupted a startup load, rather than a caller
+                # cancelling start(). Join the shutdown result so a clean signal
+                # stop exits cleanly and cleanup failures still propagate.
+                await self._wait_for_shutdown()
+                return
             if isinstance(start_error, asyncio.CancelledError):
                 logger.info("Server startup was cancelled. Shutting down...")
             else:
@@ -275,7 +291,7 @@ class MLServer:
         try:
             self._stop_task = asyncio.current_task()
             admission = self._model_registry._admission
-            admission.closed = True
+            self._model_registry.stop_loading()
             if self._shutdown_deadline is None:
                 loop = asyncio.get_running_loop()
                 self._shutdown_deadline = (
@@ -380,6 +396,16 @@ class MLServer:
             except Exception as e:
                 logger.error("Failed to stop metrics server", exc_info=True)
                 stop_errors.append(e)
+
+        # Startup/transport callers can finish after timing out while native
+        # preparation continues. Join its retained cleanup without cancelling
+        # the owner or claiming successful shutdown at the waiting deadline.
+        try:
+            async with asyncio.timeout(self._settings.shutdown_cleanup_timeout):
+                await self._model_registry.wait_for_load_cleanup()
+        except Exception as e:
+            logger.error("Model preparation cleanup did not finish", exc_info=True)
+            stop_errors.append(e)
 
         if stop_errors:
             raise stop_errors[0]

@@ -218,17 +218,20 @@ async def test_completed_shutdown_does_not_repeat_expired_drain(
 
 
 @pytest.mark.parametrize("cancel_start", [False, True])
-@pytest.mark.parametrize("load_fails", [False, True])
+@pytest.mark.parametrize(
+    "load_result", ["success", "failure", "interrupted", "cancelled"]
+)
 @pytest.mark.parametrize("cleanup_fails", [False, True])
 async def test_start_joins_signal_shutdown_after_startup_settles(
     mocker,
     prometheus_registry,
     sum_model_settings,
     cancel_start,
-    load_fails,
+    load_result,
     cleanup_fails,
 ):
     from mlserver.utils import defer_cancellation
+    from mlserver.errors import ModelDraining
 
     server = MLServer(Settings(parallel_workers=0))
     loading, finish_load = asyncio.Event(), asyncio.Event()
@@ -245,8 +248,14 @@ async def test_start_joins_signal_shutdown_after_startup_settles(
     async def load(_):
         loading.set()
         await finish_load.wait()
-        if load_fails:
+        if load_result == "failure":
             raise error
+        if load_result == "cancelled":
+            raise asyncio.CancelledError()
+        if load_result == "interrupted":
+            interrupted = ModelDraining(sum_model_settings.name)
+            setattr(interrupted, "_interrupted", True)
+            raise interrupted
 
     async def transport():
         await transports_done.wait()
@@ -282,7 +291,7 @@ async def test_start_joins_signal_shutdown_after_startup_settles(
         assert not stop.done()
         assert not cleaned.is_set()
         release.set()
-        if load_fails:
+        if load_result == "failure":
             with pytest.raises(ValueError) as failure:
                 await asyncio.wait_for(start, 5)
             assert failure.value is error

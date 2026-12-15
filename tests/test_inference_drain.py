@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import grpc
 import pytest
 from grpc import aio
-from httpx import ASGITransport, AsyncClient, RemoteProtocolError, TransportError
+from httpx import ASGITransport, AsyncClient, RemoteProtocolError
 from starlette.requests import ClientDisconnect
 
 from mlserver.errors import InferenceOverloaded
@@ -29,55 +29,7 @@ from mlserver.parallel.worker import Worker
 from mlserver.registry import MultiModelRegistry
 from mlserver.server import MLServer
 from .fixtures import BLOCKED_PREDICTION_VALUE, ControlledSumModel, SumModel
-from .utils import wait_for_event_or_task
-
-
-async def wait_for_startup(
-    server: MLServer,
-    startup: asyncio.Task[None],
-    *,
-    wait_for_grpc: bool = False,
-    timeout: float = 15,
-) -> None:
-    """Require model startup and live transports without retrying tested requests."""
-
-    async def ready() -> None:
-        while not server._data_plane.is_startup_complete:
-            await asyncio.sleep(0.01)
-        settings = server._settings
-        async with AsyncClient(
-            base_url=f"http://{settings.host}:{settings.http_port}",
-            timeout=0.5,
-            trust_env=False,
-        ) as client:
-            while True:
-                try:
-                    response = await client.get("/v2/health/live")
-                except TransportError:
-                    pass
-                else:
-                    if response.status_code == 200:
-                        break
-                await asyncio.sleep(0.01)
-        if wait_for_grpc:
-            async with aio.insecure_channel(
-                f"{settings.host}:{settings.grpc_port}"
-            ) as channel:
-                await channel.channel_ready()
-
-    readiness = asyncio.create_task(ready())
-    try:
-        async with asyncio.timeout(timeout):
-            await asyncio.wait(
-                (startup, readiness), return_when=asyncio.FIRST_COMPLETED
-            )
-            if startup.done():
-                await startup
-                pytest.fail("Server exited during startup")
-            await readiness
-    finally:
-        readiness.cancel()
-        await asyncio.gather(readiness, return_exceptions=True)
+from .utils import wait_for_event_or_task, wait_for_startup
 
 
 # Live worker replacement
