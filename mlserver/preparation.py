@@ -6,7 +6,7 @@ from contextvars import copy_context
 from dataclasses import dataclass
 from threading import Lock
 import traceback
-from typing import Callable, Generic, TypeVar
+from typing import Any, Callable, Generic, TypeVar
 
 from .context import check_model_load_current
 from .errors import ModelLoadError
@@ -15,6 +15,58 @@ from .settings import ModelSettings
 
 T = TypeVar("T")
 _slot = Lock()
+_disposal_lock = Lock()
+
+
+@dataclass(eq=False)
+class _FailedDisposal(Generic[T]):
+    """Retain exact cleanup responsibility until the owner process exits."""
+
+    result: T
+    discard: Callable[[T], None]
+    error: BaseException
+    interruption: BaseException
+
+
+_failed_disposals: list[_FailedDisposal[Any]] = []
+
+
+def check_preparation_cleanup() -> None:
+    """Report unrecoverable disposal without retrying a possibly partial callback."""
+    with _disposal_lock:
+        failures = tuple(_failed_disposals)
+    if failures:
+        error = ModelLoadError(
+            "Model preparation cleanup failed; resources remain owned and "
+            "further preparation requires a process restart"
+        )
+        error.cleanup_error = failures[0].error
+        setattr(error, "preparation_cleanup", failures[0])
+        setattr(error, "preparation_cleanup_failures", failures)
+        raise error from failures[0].error
+
+
+def _discard_result(
+    result: T, discard: Callable[[T], None], interruption: BaseException
+) -> bool:
+    try:
+        discard(result)
+    except BaseException as error:
+        owner = _FailedDisposal(result, discard, error, interruption)
+        # Establish a process-owned strong reference before diagnostic frames
+        # are cleared, even if callers drop the original interruption.
+        with _disposal_lock:
+            _failed_disposals.append(owner)
+        setattr(interruption, "cleanup_error", error)
+        setattr(interruption, "preparation_cleanup", owner)
+        _clear_preparation_frames(error)
+        logger.error(
+            "Model preparation disposal failed; resources and capacity remain "
+            "owned until process restart",
+            exc_info=error,
+        )
+        return False
+    return True
 
 
 def _clear_preparation_frames(error: BaseException) -> None:
@@ -66,24 +118,29 @@ async def prepare_in_thread(
     The executor is created at submission, after worker startup. A cancelled
     waiter keeps owning native work and its slot until completion and disposal.
     All runtimes share the same process-local bound.
+    Failed disposal retains the exact result and capacity until process exit;
+    subsequent preparation and shutdown report the unrecoverable cleanup.
     """
     check_model_load_current()
+    check_preparation_cleanup()
     if not _slot.acquire(blocking=False):
         raise ModelLoadError("Model preparation capacity exhausted (one job, no queue)")
     executor = None
+    release_slot = True
     try:
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-prepare")
 
         def run() -> T:
             check_model_load_current()
+            check_preparation_cleanup()
             return prepare()
 
         future = asyncio.get_running_loop().run_in_executor(
             executor, copy_context().run, run
         )
         try:
-            return await asyncio.shield(future)
-        except asyncio.CancelledError:
+            result = await asyncio.shield(future)
+        except asyncio.CancelledError as interruption:
             while not future.done():
                 try:
                     await asyncio.shield(future)
@@ -97,13 +154,23 @@ async def prepare_in_thread(
                     _clear_preparation_frames(error)
                     logger.error("Abandoned model preparation failed", exc_info=error)
                 else:
-                    discard(future.result())
+                    release_slot = _discard_result(
+                        future.result(), discard, interruption
+                    )
             del future
             raise
+        try:
+            check_model_load_current()
+            check_preparation_cleanup()
+        except BaseException as interruption:
+            release_slot = _discard_result(result, discard, interruption)
+            raise
+        return result
     finally:
         if executor is not None:
             executor.shutdown(wait=False)
-        _slot.release()
+        if release_slot:
+            _slot.release()
 
 
 async def prepare_model(
@@ -116,8 +183,11 @@ async def prepare_model(
     A runtime supplies its own construction and result disposal. The caller
     transfers the result into its candidate without another suspension point;
     the registry retains publication and request-draining responsibility.
+    Disposal must be synchronous and release the supplied result on success.
+    A failed disposal is retained and reported, with process restart required.
     """
     check_model_load_current()
+    check_preparation_cleanup()
     threaded = bool(settings.parameters and settings.parameters.preparation_thread)
     try:
         result = await prepare_in_thread(prepare, discard) if threaded else prepare()
@@ -129,7 +199,7 @@ async def prepare_model(
         raise
     try:
         check_model_load_current()
-    except BaseException:
-        discard(result)
+    except BaseException as interruption:
+        _discard_result(result, discard, interruption)
         raise
     return result

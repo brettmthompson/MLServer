@@ -7,7 +7,7 @@ from .inference_capacity import InferenceCapacity
 from .model import MLModel
 from .settings import Settings, ModelSettings, log_runtime_security_mode
 from .logging import configure_logger
-from .registry import MultiModelRegistry
+from .registry import MultiModelRegistry, _is_load_interrupted
 from .handlers import DataPlane, ModelRepositoryHandlers
 from .parallel import InferencePoolRegistry
 from .batching import load_batching, unload_batching
@@ -192,9 +192,7 @@ class MLServer:
             await self._wait_for_shutdown()
         except (Exception, asyncio.CancelledError) as start_error:
             caller = asyncio.current_task()
-            interrupted = isinstance(start_error, asyncio.CancelledError) or getattr(
-                start_error, "_interrupted", False
-            )
+            interrupted = _is_load_interrupted(start_error)
             if (
                 interrupted
                 and not self._live

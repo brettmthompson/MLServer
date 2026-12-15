@@ -9,6 +9,7 @@ from functools import cmp_to_key, partial
 from prometheus_client import Counter
 
 from .context import model_context, model_load_context
+from .preparation import check_preparation_cleanup
 from .model import MLModel
 from .inference_lifetime import InferenceAdmission, ModelInstanceMap
 from .utils import defer_cancellation, with_operation_lock, create_task_independent
@@ -1298,6 +1299,8 @@ class MultiModelRegistry:
 
         Cancellation bounds the joiner, not native preparation. Exact candidate
         owners remain in their registries for settlement or explicit retry.
+        Failed preparation disposal stays process-owned and is reported here;
+        it requires process restart rather than a cleanup retry.
         """
         current = asyncio.current_task()
         # Management callers can still be leaving a hook when transports stop.
@@ -1317,6 +1320,7 @@ class MultiModelRegistry:
             for task in registry._cleanup_tasks.values()
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
+        check_preparation_cleanup()
         for result in results:
             if isinstance(result, BaseException):
                 raise result

@@ -123,7 +123,10 @@ def _configure_trial(
     scenario_path.write_text(json.dumps(scenario, indent=2))
     for target in scenario["models"]:
         model = target["name"]
-        path = repo / model / "model-settings.json"
+        root = repo.resolve()
+        path = (root / model / "model-settings.json").resolve()
+        if not path.is_relative_to(root):
+            raise ValueError(f"Model settings escape the trial repository: {model}")
         model_settings = json.loads(path.read_text())
         parameters = model_settings["parameters"]
         parameters["preparation_thread"] = mode == "thread"

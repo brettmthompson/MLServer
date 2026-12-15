@@ -27,6 +27,9 @@ built-in runtimes.
 explicit model parameter overrides it. Custom runtimes can adopt
 `mlserver.preparation.prepare_model` with their own result and disposal;
 the parameter alone does not change a custom runtime's loading behavior.
+Its synchronous disposal callback must release the supplied result's resources
+on success. The helper does not assume that retrying a partially failed callback
+is safe.
 
 The helper allows **one running preparation per process, with no waiting
 queue**, shared across the built-in runtimes. Another helper submission fails
@@ -57,7 +60,20 @@ keeps the exact load and its cleanup, and a same-name retry
 waits for that cleanup. If the helper waiter itself is cancelled, it waits for
 native completion and disposes of the result before releasing preparation
 capacity. Completed result holders release their native references after transfer
-or disposal. On preparation failure, finished traceback-frame locals are cleared
+or successful disposal.
+
+If disposal raises after cancellation or load invalidation, the process retains
+the exact result, callback, cleanup error and initiating interruption before
+clearing diagnostic frames. The original interruption still propagates with
+`cleanup_error` and `preparation_cleanup` attributes; the latter identifies the
+retained owner. Helper capacity is not returned. Further preparation and shutdown
+report `ModelLoadError` with the retained cleanup failure. This is an explicitly
+unrecoverable process state requiring a process restart; callbacks are not
+automatically retried, and repeated cancellation or shutdown cannot erase the
+owner or affect another result. The built-in reference-dropping callbacks retain
+their existing behavior.
+
+On preparation failure, finished traceback-frame locals are cleared
 so retained diagnostics do not retain partial native values; exception types,
 messages, causes and traceback locations remain available. Runtime unload drops
 that instance's native references after its accepted work drains. A library must
@@ -76,6 +92,12 @@ operations are interrupted, with native preparation retained for cleanup.
 Publication guards remain invalid even if the server is subsequently restarted,
 so a late callback cannot publish an abandoned candidate. Unload and cleanup
 remain available to release existing resources.
+
+If shutdown interrupts startup loading, `start()` returns cleanly after successful
+shutdown when every exception-group leaf is an interruption, including nested
+groups from load hooks. Mixed groups containing a genuine startup failure still
+propagate. Explicit caller cancellation remains cancellation, and shutdown cleanup
+errors still fail startup.
 
 Separate named inference pools remain the alternative when stronger separation
 of loading and serving is needed. Set different `parameters.inference_pool_gid`

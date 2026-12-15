@@ -323,6 +323,135 @@ async def test_start_joins_signal_shutdown_after_startup_settles(
         )
 
 
+@pytest.mark.parametrize(
+    ("depth", "genuine_failure"),
+    [(0, False), (1, False), (2, False), (1, True)],
+    ids=["direct", "grouped", "nested", "mixed"],
+)
+@pytest.mark.parametrize("cancel_start", [False, True])
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_real_stop_classifies_delegated_preparation(
+    monkeypatch,
+    prometheus_registry,
+    sum_model_settings,
+    caplog,
+    depth,
+    genuine_failure,
+    cancel_start,
+    cleanup_fails,
+):
+    from unittest.mock import Mock
+
+    from mlserver.preparation import prepare_model
+
+    server = MLServer(Settings(parallel_workers=0, metrics_endpoint=None))
+    stopping, release_stop, transports_done = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    construct = Mock(return_value="native result")
+    discard = Mock()
+    genuine_error = ValueError("genuine hook failure")
+    stop_error = RuntimeError("transport stop failed")
+    stop_tasks = []
+    load_tasks = []
+    candidates = []
+
+    async def transport():
+        await transports_done.wait()
+
+    async def stop_transport(_sig=None):
+        stopping.set()
+        await release_stop.wait()
+        transports_done.set()
+        if cleanup_fails:
+            raise stop_error
+
+    for component in (server._rest_server, server._grpc_server):
+        monkeypatch.setattr(component, "start", transport)
+        monkeypatch.setattr(component, "stop", stop_transport)
+
+    async def hook(model):
+        candidates.append(model)
+        load_tasks.extend(server._startup_model_tasks)
+        # Real stop closes admission before the delegated child can enter
+        # preparation. Cancellation and exception groups follow normal tasks.
+        stop_tasks.append(asyncio.create_task(server.stop()))
+
+        async def prepare():
+            await stopping.wait()
+            await prepare_model(construct, model.settings, discard)
+
+        async def fail():
+            await stopping.wait()
+            raise genuine_error
+
+        async def delegate(level):
+            if level == 0:
+                await prepare()
+                return
+            async with asyncio.TaskGroup() as group:
+                group.create_task(delegate(level - 1))
+                if genuine_failure:
+                    group.create_task(fail())
+
+        await delegate(depth)
+        return model
+
+    server._model_registry._on_model_load.insert(0, hook)
+    start = asyncio.create_task(server.start([sum_model_settings]))
+    try:
+        await asyncio.wait_for(stopping.wait(), 5)
+        await asyncio.wait_for(
+            asyncio.gather(
+                *(asyncio.shield(task) for task in load_tasks), return_exceptions=True
+            ),
+            5,
+        )
+        if cancel_start:
+            start.cancel()
+            await asyncio.sleep(0)
+            start.cancel()
+        assert not stop_tasks[0].done()
+        assert not start.done()
+        construct.assert_not_called()
+        discard.assert_not_called()
+        assert await server._model_registry.get_models() == []
+        assert all(not model.ready for model in candidates)
+        if not genuine_failure:
+            assert not server._model_registry._load_failures
+        release_stop.set()
+        if genuine_failure:
+            with pytest.raises(ExceptionGroup) as failed:
+                await asyncio.wait_for(start, 5)
+            assert failed.value.subgroup(ValueError) is not None
+            assert "A failure occurred during server startup" in caplog.text
+        elif cancel_start:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(start, 5)
+        elif cleanup_fails:
+            with pytest.raises(RuntimeError) as failed:
+                await asyncio.wait_for(start, 5)
+            assert failed.value is stop_error
+        else:
+            await asyncio.wait_for(start, 5)
+        if not genuine_failure:
+            assert "A failure occurred during server startup" not in caplog.text
+        if cleanup_fails:
+            with pytest.raises(RuntimeError) as failed:
+                await asyncio.wait_for(stop_tasks[0], 5)
+            assert failed.value is stop_error
+            assert not server._shutdown_complete
+        else:
+            await asyncio.wait_for(stop_tasks[0], 5)
+            assert server._shutdown_complete
+    finally:
+        release_stop.set()
+        transports_done.set()
+        await asyncio.gather(start, *stop_tasks, return_exceptions=True)
+
+
 async def test_shutdown_join_cannot_await_itself(prometheus_registry):
     server = MLServer(Settings(parallel_workers=0))
     server._stop_task = asyncio.current_task()
