@@ -2,6 +2,7 @@
 
 import asyncio
 import gc
+import logging
 import errno
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -203,102 +204,119 @@ def disposal_descriptors(monkeypatch):
 @pytest.mark.parametrize("transition", ["cancel", "obsolete-sync", "obsolete-thread"])
 @pytest.mark.parametrize("disposal_fails", [False, True])
 async def test_disposal_retains_exact_result_and_primary_interruption(
-    disposal_descriptors, monkeypatch, transition, disposal_fails
+    disposal_descriptors, monkeypatch, caplog, transition, disposal_fails
 ):
-    class Native:
-        def __init__(self):
-            self.descriptor = os.open(os.devnull, os.O_RDONLY)
-            disposal_descriptors.add(self.descriptor)
-
-    admission = InferenceAdmission()
-    entered, release = Event(), Event()
-    references = []
     discarded = []
-    cleanup_error = RuntimeError("disposal failed before closing descriptor")
-    threaded = transition != "obsolete-sync"
     settings = ModelSettings(
         name="incoming",
         implementation="tests.fixtures.SumModel",
-        parameters=ModelParameters(preparation_thread=threaded),
+        parameters=ModelParameters(preparation_thread=transition != "obsolete-sync"),
     )
 
-    def construct():
-        result = Native()
-        references.append(weakref.ref(result))
-        entered.set()
-        if transition == "cancel":
-            assert release.wait(5)
-        else:
-            admission.close_loading()
-        return result
+    async def exercise_disposal():
+        # Nothing returned from this helper can keep the owner or result alive.
+        class Native:
+            def __init__(self):
+                self.descriptor = os.open(os.devnull, os.O_RDONLY)
+                disposal_descriptors.add(self.descriptor)
 
-    def discard(result):
-        discarded.append(result.descriptor)
-        if disposal_fails:
-            raise cleanup_error
-        os.close(result.descriptor)
-        disposal_descriptors.remove(result.descriptor)
+        admission = InferenceAdmission()
+        entered, release = Event(), Event()
+        references = []
+        cleanup_error = RuntimeError("disposal failed before closing descriptor")
 
-    with model_load_context(admission.load_guard(settings.name)):
-        task = asyncio.create_task(prepare_model(construct, settings, discard))
-    try:
-        await wait_entered(entered)
-        if transition == "cancel":
-            task.cancel()
-            await asyncio.sleep(0)
-            task.cancel()
-            await asyncio.sleep(0)
-            assert not task.done()
-        release.set()
-        async with asyncio.timeout(5):
-            while not task.done():
-                await asyncio.sleep(0.001)
-        primary = asyncio.CancelledError if transition == "cancel" else ModelDraining
-        with pytest.raises(primary) as failure:
-            await task
-        assert len(discarded) == 1
-        if disposal_fails:
-            assert failure.value.cleanup_error is cleanup_error
-            owner = failure.value.preparation_cleanup
-            assert owner.result is references[0]()
-            assert owner.discard is discard
-            assert owner.error is cleanup_error
-            owner_reference = weakref.ref(owner)
-            preparation._clear_preparation_frames(failure.value)
-            del owner, failure
-            gc.collect()
-            assert owner_reference() is not None
-            assert references[0]() is not None
-            os.fstat(discarded[0])
-            next_preparation = Mock(return_value="new candidate")
-            for _ in range(2):
-                with pytest.raises(ModelLoadError, match="cleanup failed") as blocked:
-                    await prepare_in_thread(next_preparation)
-                assert blocked.value.cleanup_error is cleanup_error
-                assert blocked.value.preparation_cleanup is owner_reference()
-            with pytest.raises(ModelLoadError, match="cleanup failed"):
-                await prepare_model(next_preparation, settings, discard)
-            next_preparation.assert_not_called()
-            server = MLServer(Settings(parallel_workers=0, metrics_endpoint=None))
-            for component in (server._rest_server, server._grpc_server):
-                monkeypatch.setattr(component, "stop", AsyncMock())
-            for _ in range(2):
-                with pytest.raises(ModelLoadError, match="cleanup failed") as stopped:
-                    await asyncio.wait_for(server.stop(), 5)
-                assert stopped.value.cleanup_error is cleanup_error
-                assert stopped.value.preparation_cleanup is owner_reference()
-                assert not server._shutdown_complete
+        def construct():
+            result = Native()
+            references.append(weakref.ref(result))
+            entered.set()
+            if transition == "cancel":
+                assert release.wait(5)
+            else:
+                admission.close_loading()
+            return result
+
+        def discard(result):
+            discarded.append(result.descriptor)
+            if disposal_fails:
+                raise cleanup_error
+            os.close(result.descriptor)
+            disposal_descriptors.remove(result.descriptor)
+
+        with model_load_context(admission.load_guard(settings.name)):
+            task = asyncio.create_task(prepare_model(construct, settings, discard))
+        try:
+            await wait_entered(entered)
+            if transition == "cancel":
+                task.cancel()
+                await asyncio.sleep(0)
+                task.cancel()
+                await asyncio.sleep(0)
+                assert not task.done()
+            release.set()
+            async with asyncio.timeout(5):
+                while not task.done():
+                    await asyncio.sleep(0.001)
+            primary = (
+                asyncio.CancelledError if transition == "cancel" else ModelDraining
+            )
+            with pytest.raises(primary) as failure:
+                await task
             assert len(discarded) == 1
-            os.fstat(discarded[0])
-        else:
-            with pytest.raises(OSError) as closed:
-                os.fstat(discarded[0])
-            assert closed.value.errno == errno.EBADF
-            assert not preparation._failed_disposals
-            assert await prepare_in_thread(lambda: "retry") == "retry"
-    finally:
-        release.set()
-        await asyncio.gather(task, return_exceptions=True)
+            if disposal_fails:
+                assert failure.value.cleanup_error is cleanup_error
+                owner = failure.value.preparation_cleanup
+                assert owner.result is references[0]()
+                assert owner.discard is discard
+                assert owner.error is cleanup_error
+                assert owner.interruption is failure.value
+                owner_reference = weakref.ref(owner)
+                preparation._clear_preparation_frames(failure.value)
+            else:
+                owner_reference = None
+            return owner_reference, references[0], discarded[0]
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+    # Captured exc_info would be another strong ownership source. Suppress this
+    # logger during the exercise, before any capture handler can retain it.
+    with caplog.at_level(logging.CRITICAL, logger=preparation.logger.name):
+        owner_reference, result_reference, descriptor = await exercise_disposal()
+    # Let completed task callbacks release their references before collection.
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    gc.collect()
+    if disposal_fails:
+        assert owner_reference() is not None
+        assert result_reference() is not None
+        os.fstat(descriptor)
+        next_preparation = Mock(return_value="new candidate")
+        for _ in range(2):
+            with pytest.raises(ModelLoadError, match="cleanup failed") as blocked:
+                await prepare_in_thread(next_preparation)
+            assert blocked.value.cleanup_error is owner_reference().error
+            assert blocked.value.preparation_cleanup is owner_reference()
+        with pytest.raises(ModelLoadError, match="cleanup failed"):
+            await prepare_model(next_preparation, settings, lambda result: None)
+        next_preparation.assert_not_called()
+        server = MLServer(Settings(parallel_workers=0, metrics_endpoint=None))
+        for component in (server._rest_server, server._grpc_server):
+            monkeypatch.setattr(component, "stop", AsyncMock())
+        for _ in range(2):
+            with pytest.raises(ModelLoadError, match="cleanup failed") as stopped:
+                await asyncio.wait_for(server.stop(), 5)
+            assert stopped.value.cleanup_error is owner_reference().error
+            assert stopped.value.preparation_cleanup is owner_reference()
+            assert not server._shutdown_complete
+        assert len(discarded) == 1
+        os.fstat(descriptor)
+    else:
+        assert result_reference() is None
+        with pytest.raises(OSError) as closed:
+            os.fstat(descriptor)
+        assert closed.value.errno == errno.EBADF
+        assert not preparation._failed_disposals
+        assert await prepare_in_thread(lambda: "retry") == "retry"
 
 
 async def test_close_before_executor_entry_rejects_native_work(monkeypatch):

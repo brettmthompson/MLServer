@@ -190,7 +190,7 @@ class MLServer:
             # Then await the server tasks throughout the lifetime of MLServer
             await asyncio.gather(*self._server_tasks)
             await self._wait_for_shutdown()
-        except (Exception, asyncio.CancelledError) as start_error:
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as start_error:
             caller = asyncio.current_task()
             interrupted = _is_load_interrupted(start_error)
             if (
@@ -203,13 +203,30 @@ class MLServer:
                 # stop() interrupted a startup load, rather than a caller
                 # cancelling start(). Join the shutdown result so a clean signal
                 # stop exits cleanly and cleanup failures still propagate.
-                await self._wait_for_shutdown()
-                return
+                shutdown_error = None
+                try:
+                    await self._wait_for_shutdown()
+                except Exception as error:
+                    shutdown_error = error
+                # gather() reports only the first startup outcome. Shutdown
+                # joins the siblings; a later genuine load failure must still
+                # fail startup, including when shutdown itself also failed.
+                for task in self._startup_model_tasks:
+                    if task.done() and not task.cancelled():
+                        error = task.exception()
+                        if error is not None and not _is_load_interrupted(error):
+                            start_error = error
+                            break
+                else:
+                    if shutdown_error is not None:
+                        raise shutdown_error
+                    return
             if isinstance(start_error, asyncio.CancelledError):
                 logger.info("Server startup was cancelled. Shutting down...")
             else:
-                logger.exception(
-                    "A failure occurred during server startup. Shutting down..."
+                logger.error(
+                    "A failure occurred during server startup. Shutting down...",
+                    exc_info=start_error,
                 )
             try:
                 if self._live:
@@ -218,7 +235,7 @@ class MLServer:
                     await self._wait_for_shutdown()
             except (Exception, asyncio.CancelledError):
                 logger.error("Failed while shutting down after startup failure")
-            raise
+            raise start_error
         finally:
             self._startup_model_tasks.clear()
             self._server_tasks.clear()

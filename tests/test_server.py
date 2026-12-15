@@ -324,9 +324,17 @@ async def test_start_joins_signal_shutdown_after_startup_settles(
 
 
 @pytest.mark.parametrize(
-    ("depth", "genuine_failure"),
-    [(0, False), (1, False), (2, False), (1, True)],
-    ids=["direct", "grouped", "nested", "mixed"],
+    ("depth", "genuine_failure", "base_group"),
+    [
+        (0, False, False),
+        (1, False, False),
+        (2, False, False),
+        (1, True, False),
+        (0, False, True),
+        (0, True, True),
+        (0, "fatal", True),
+    ],
+    ids=["direct", "grouped", "nested", "mixed", "base", "base-mixed", "base-fatal"],
 )
 @pytest.mark.parametrize("cancel_start", [False, True])
 @pytest.mark.parametrize("cleanup_fails", [False, True])
@@ -337,11 +345,13 @@ async def test_real_stop_classifies_delegated_preparation(
     caplog,
     depth,
     genuine_failure,
+    base_group,
     cancel_start,
     cleanup_fails,
 ):
     from unittest.mock import Mock
 
+    from mlserver.errors import ModelDraining
     from mlserver.preparation import prepare_model
 
     server = MLServer(Settings(parallel_workers=0, metrics_endpoint=None))
@@ -352,9 +362,14 @@ async def test_real_stop_classifies_delegated_preparation(
     )
     construct = Mock(return_value="native result")
     discard = Mock()
-    genuine_error = ValueError("genuine hook failure")
+    genuine_error = (
+        GeneratorExit("fatal hook failure")
+        if genuine_failure == "fatal"
+        else ValueError("genuine hook failure")
+    )
     stop_error = RuntimeError("transport stop failed")
     stop_tasks = []
+    transport_tasks = []
     load_tasks = []
     candidates = []
 
@@ -375,9 +390,27 @@ async def test_real_stop_classifies_delegated_preparation(
     async def hook(model):
         candidates.append(model)
         load_tasks.extend(server._startup_model_tasks)
+        transport_tasks.extend(server._server_tasks)
         # Real stop closes admission before the delegated child can enter
         # preparation. Cancellation and exception groups follow normal tasks.
         stop_tasks.append(asyncio.create_task(server.stop()))
+
+        if base_group:
+            # Hooks may explicitly aggregate cancellation, unlike TaskGroup,
+            # which omits child CancelledError from its exception groups.
+            try:
+                await stopping.wait()
+            finally:
+                try:
+                    await prepare_model(construct, model.settings, discard)
+                except ModelDraining as interrupted:
+                    failures: list[BaseException] = [
+                        interrupted,
+                        asyncio.CancelledError("cancelled child"),
+                    ]
+                    if genuine_failure:
+                        failures.append(genuine_error)
+                    raise BaseExceptionGroup("hook outcomes", failures)
 
         async def prepare():
             await stopping.wait()
@@ -423,9 +456,10 @@ async def test_real_stop_classifies_delegated_preparation(
             assert not server._model_registry._load_failures
         release_stop.set()
         if genuine_failure:
-            with pytest.raises(ExceptionGroup) as failed:
+            expected = BaseExceptionGroup if base_group else ExceptionGroup
+            with pytest.raises(expected) as failed:
                 await asyncio.wait_for(start, 5)
-            assert failed.value.subgroup(ValueError) is not None
+            assert failed.value.subgroup(type(genuine_error)) is not None
             assert "A failure occurred during server startup" in caplog.text
         elif cancel_start:
             with pytest.raises(asyncio.CancelledError):
@@ -449,7 +483,191 @@ async def test_real_stop_classifies_delegated_preparation(
     finally:
         release_stop.set()
         transports_done.set()
-        await asyncio.gather(start, *stop_tasks, return_exceptions=True)
+        transport_tasks.extend(server._server_tasks)
+        if not stop_tasks:
+            stop_tasks.append(asyncio.create_task(server.stop()))
+        await asyncio.gather(
+            start, *stop_tasks, *transport_tasks, return_exceptions=True
+        )
+
+
+@pytest.mark.parametrize(
+    ("second_outcome", "failure_first"),
+    [("failed", False), ("failed", True), ("interrupted", False), ("success", False)],
+    ids=["late-failure", "early-failure", "both-interrupted", "sibling-success"],
+)
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_start_checks_all_startup_load_outcomes(
+    monkeypatch,
+    prometheus_registry,
+    sum_model_settings,
+    caplog,
+    second_outcome,
+    failure_first,
+    cleanup_fails,
+):
+    from mlserver.registry import _is_load_interrupted
+
+    server = MLServer(Settings(parallel_workers=0, metrics_endpoint=None))
+    entered = {name: asyncio.Event() for name in ("a", "b")}
+    gates = {name: asyncio.Event() for name in ("a", "b")}
+    stopping, release_stop, transports_done = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    genuine_error = ValueError("second model failed while unwinding")
+    stop_error = RuntimeError("transport stop failed")
+    models = [
+        sum_model_settings.model_copy(update={"name": name}) for name in ("a", "b")
+    ]
+
+    async def transport():
+        await transports_done.wait()
+
+    async def stop_transport(_sig=None):
+        stopping.set()
+        await release_stop.wait()
+        transports_done.set()
+        if cleanup_fails:
+            raise stop_error
+
+    for component in (server._rest_server, server._grpc_server):
+        monkeypatch.setattr(component, "start", transport)
+        monkeypatch.setattr(component, "stop", stop_transport)
+
+    async def hook(model):
+        entered[model.name].set()
+        if model.name == "b" and second_outcome == "success":
+            return model
+        try:
+            await asyncio.Future()
+        finally:
+            await gates[model.name].wait()
+            if model.name == "b" and second_outcome == "failed":
+                raise genuine_error
+
+    server._model_registry._on_model_load.insert(0, hook)
+    start = asyncio.create_task(server.start(models))
+    stop = None
+    transports = []
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*(event.wait() for event in entered.values())), 5
+        )
+        loads = tuple(server._startup_model_tasks)
+        transports = tuple(server._server_tasks)
+        if second_outcome == "success":
+            await asyncio.wait_for(asyncio.shield(loads[1]), 5)
+        stop = asyncio.create_task(server.stop())
+        await asyncio.wait_for(stopping.wait(), 5)
+        order = (1, 0) if failure_first else (0, 1)
+        for index in order:
+            gates[models[index].name].set()
+            result = (
+                await asyncio.wait_for(
+                    asyncio.gather(
+                        asyncio.shield(loads[index]), return_exceptions=True
+                    ),
+                    5,
+                )
+            )[0]
+            if index == 1 and second_outcome == "failed":
+                assert result is genuine_error
+            elif index == 0 or second_outcome == "interrupted":
+                assert _is_load_interrupted(result)
+            assert not start.done()
+        release_stop.set()
+        if second_outcome == "failed":
+            with pytest.raises(ValueError) as failed:
+                await asyncio.wait_for(start, 5)
+            assert failed.value is genuine_error
+            assert "A failure occurred during server startup" in caplog.text
+        elif cleanup_fails:
+            with pytest.raises(RuntimeError) as failed:
+                await asyncio.wait_for(start, 5)
+            assert failed.value is stop_error
+        else:
+            await asyncio.wait_for(start, 5)
+        if cleanup_fails:
+            with pytest.raises(RuntimeError) as failed:
+                await asyncio.wait_for(stop, 5)
+            assert failed.value is stop_error
+        else:
+            await asyncio.wait_for(stop, 5)
+        assert server._shutdown_complete is not cleanup_fails
+    finally:
+        for gate in gates.values():
+            gate.set()
+        release_stop.set()
+        transports_done.set()
+        transports = (*transports, *server._server_tasks)
+        if stop is None:
+            stop = asyncio.create_task(server.stop())
+        await asyncio.gather(
+            start,
+            stop,
+            *transports,
+            return_exceptions=True,
+        )
+        for model in await server._model_registry.get_models():
+            await server._model_registry.unload(model.name)
+
+
+@pytest.mark.parametrize("unload_outcome", ["cancelled", "failed", "successful"])
+async def test_stop_distinguishes_child_cleanup_cancellation(
+    monkeypatch, prometheus_registry, sum_model_settings, unload_outcome
+):
+    from unittest.mock import AsyncMock
+
+    from mlserver.errors import ModelLoadError, ModelUnloadError
+    from tests.fixtures import SumModel
+
+    server = MLServer(Settings(parallel_workers=0, metrics_endpoint=None))
+    for component in (server._rest_server, server._grpc_server):
+        monkeypatch.setattr(component, "stop", AsyncMock())
+    candidate = SumModel(sum_model_settings)
+    cancelled = asyncio.CancelledError("runtime unload cancelled")
+    failure = RuntimeError("runtime unload failed")
+
+    async def reject(model):
+        raise ValueError("load rejection triggers candidate cleanup")
+
+    async def unload():
+        if unload_outcome == "cancelled":
+            raise cancelled
+        if unload_outcome == "failed":
+            raise failure
+        return True
+
+    server._model_registry._model_initialiser = lambda _: candidate
+    server._model_registry._on_model_load.insert(0, reject)
+    monkeypatch.setattr(candidate, "unload", unload)
+    admission = server._model_registry._admission
+    waited = AsyncMock(wraps=admission.wait_for_cleanup)
+    monkeypatch.setattr(admission, "wait_for_cleanup", waited)
+    try:
+        with pytest.raises((ValueError, ModelLoadError)):
+            await server._model_registry.load(sum_model_settings)
+        # shutdown() performs the initial drain; the second call is the
+        # separate inference-cleanup wait after resource shutdown.
+        if unload_outcome == "cancelled":
+            with pytest.raises(ModelUnloadError) as stopped:
+                await asyncio.wait_for(server.stop(), 5)
+            assert isinstance(stopped.value.__cause__, asyncio.CancelledError)
+        elif unload_outcome == "failed":
+            with pytest.raises(RuntimeError) as stopped:
+                await asyncio.wait_for(server.stop(), 5)
+            assert stopped.value is failure
+        else:
+            await asyncio.wait_for(server.stop(), 5)
+        assert waited.await_count == 2
+        assert server._shutdown_complete is (unload_outcome == "successful")
+    finally:
+        monkeypatch.setattr(candidate, "unload", AsyncMock(return_value=True))
+        if candidate.name in server._model_registry._models:
+            await server._model_registry.unload(candidate.name)
+        await server.stop()
 
 
 async def test_shutdown_join_cannot_await_itself(prometheus_registry):

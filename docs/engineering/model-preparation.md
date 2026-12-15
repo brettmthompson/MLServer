@@ -98,6 +98,11 @@ shutdown when every exception-group leaf is an interruption, including nested
 groups from load hooks. Mixed groups containing a genuine startup failure still
 propagate. Explicit caller cancellation remains cancellation, and shutdown cleanup
 errors still fail startup.
+The check includes `BaseExceptionGroup` cancellation leaves and the outcomes of
+all startup model loads, so one model's interruption cannot hide another model's
+genuine failure. A runtime cleanup task ending in cancellation is reported as an
+unload failure, allowing the separate inference-cleanup wait to run; cancelling
+the cleanup waiter itself still leaves its cleanup owners running.
 
 Separate named inference pools remain the alternative when stronger separation
 of loading and serving is needed. Set different `parameters.inference_pool_gid`
