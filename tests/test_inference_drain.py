@@ -462,7 +462,7 @@ async def test_shutdown_drains_or_ends_transport_waiting_for_native_work(
 ):
     settings = _mlserver_settings
     settings.parallel_workers = 0
-    settings.model_operation_timeout = 60 if expire else 0.1
+    settings.model_operation_timeout = 60
     settings.shutdown_drain_timeout = 0.1 if expire else 10
     server = MLServer(settings)
     models = [sum_model_settings]
@@ -570,7 +570,9 @@ async def test_shutdown_drains_or_ends_transport_waiting_for_native_work(
                 assert (await asyncio.wait_for(upload, 5)).status_code == 503
             else:
                 # The shorter model operation expires while shutdown continues
-                # to wait for the same accepted prediction.
+                # to wait for the same accepted prediction. Apply this deadline
+                # only after startup and the inference barrier have completed.
+                monkeypatch.setattr(registry, "_model_operation_timeout", 0.1)
                 async with asyncio.timeout(3):
                     with pytest.raises(TimeoutError):
                         await registry.unload(model.name)

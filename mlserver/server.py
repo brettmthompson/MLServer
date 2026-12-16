@@ -294,7 +294,15 @@ class MLServer:
         """Close admission, drain accepted inference, and stop server resources.
 
         Startup loads receive cancellation and remain owned until they settle.
+        The registry's active load task cannot await its own shutdown; reject
+        that call before changing state. A hook can schedule shutdown separately
+        and return without awaiting it.
         """
+        if asyncio.current_task() in self._model_registry._load_tasks:
+            raise RuntimeError(
+                "Cannot stop MLServer from an active model load; schedule "
+                "shutdown in a separate task and return from the load hook"
+            )
         if self._shutdown_complete:
             return
         self._live = False

@@ -1301,8 +1301,9 @@ class MultiModelRegistry:
         owners remain in their registries for settlement or explicit retry.
         Failed preparation disposal stays process-owned and is reported here;
         it requires process restart rather than a cleanup retry.
-        A cancelled cleanup child is an unload failure; cancellation of this
-        waiter still propagates without cancelling the cleanup owners.
+        Cancelled children and nonfatal cancellation groups are unload failures;
+        cancellation of this waiter still propagates without cancelling owners.
+        Ordinary exception groups and fatal leaves retain their original errors.
         """
         current = asyncio.current_task()
         # Management callers can still be leaving a hook when transports stop.
@@ -1327,6 +1328,14 @@ class MultiModelRegistry:
             if isinstance(result, asyncio.CancelledError):
                 raise ModelUnloadError(
                     "Model load cleanup was cancelled; ownership retained"
+                ) from result
+            if (
+                isinstance(result, BaseExceptionGroup)
+                and not isinstance(result, Exception)
+                and not _contains_fatal_group_member(result)
+            ):
+                raise ModelUnloadError(
+                    "Model load cleanup failed; ownership retained"
                 ) from result
             if isinstance(result, BaseException):
                 raise result

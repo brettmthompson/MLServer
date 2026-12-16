@@ -100,9 +100,19 @@ propagate. Explicit caller cancellation remains cancellation, and shutdown clean
 errors still fail startup.
 The check includes `BaseExceptionGroup` cancellation leaves and the outcomes of
 all startup model loads, so one model's interruption cannot hide another model's
-genuine failure. A runtime cleanup task ending in cancellation is reported as an
-unload failure, allowing the separate inference-cleanup wait to run; cancelling
-the cleanup waiter itself still leaves its cleanup owners running.
+genuine failure. A runtime cleanup task ending in cancellation or a nonfatal
+group containing cancellation is reported as an unload failure, with the full
+original error retained as its cause. This allows the separate inference-cleanup
+wait to run. Cancelling the cleanup waiter itself leaves its cleanup owners
+running; ordinary exception groups and fatal leaves preserve their original
+propagation behavior.
+
+An in-process load hook must not directly await `server.stop()` from the
+registry's active load task. This raises `RuntimeError` before shutdown state
+changes: shutdown cannot wait for a load that is itself waiting for shutdown.
+To request shutdown, schedule `asyncio.create_task(server.stop())` and return from
+the hook without awaiting that task. Shutdown can then supervise the load and any
+candidate cleanup, including a subsequent cleanup failure.
 
 Separate named inference pools remain the alternative when stronger separation
 of loading and serving is needed. Set different `parameters.inference_pool_gid`
