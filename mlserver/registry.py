@@ -11,10 +11,11 @@ from prometheus_client import Counter
 from .context import model_context, model_load_context
 from .preparation import check_preparation_cleanup
 from .model import MLModel
+from .model_capacity import ModelCapacity
 from .inference_lifetime import InferenceAdmission, ModelInstanceMap
 from .utils import defer_cancellation, with_operation_lock, create_task_independent
 from weakref import WeakValueDictionary
-from .errors import ModelNotFound
+from .errors import ModelNotFound, ModelValidationError
 from .logging import logger
 from .settings import ModelSettings, DEFAULT_MODEL_OPERATION_TIMEOUT
 from .metrics.context import MODEL_NAME_LABEL, MODEL_VERSION_LABEL
@@ -254,6 +255,8 @@ class SingleModelRegistry:
         model_operation_timeout: float = DEFAULT_MODEL_OPERATION_TIMEOUT,
         load_failures: set[tuple[str, str]] | None = None,
         admission: InferenceAdmission | None = None,
+        model_capacity: ModelCapacity | None = None,
+        capacity_replicas: Callable[[ModelSettings], int] = lambda _: 1,
     ):
         # Recorded failures survive removal of an empty single-model registry.
         self._load_failures = load_failures if load_failures is not None else set()
@@ -280,6 +283,8 @@ class SingleModelRegistry:
         self._model_initialiser = model_initialiser
         self._model_operation_timeout = model_operation_timeout
         self._admission = admission if admission is not None else InferenceAdmission()
+        self._model_capacity = model_capacity
+        self._capacity_replicas = capacity_replicas
 
     @property
     def default(self) -> MLModel | None:
@@ -385,11 +390,34 @@ class SingleModelRegistry:
                     # Hooks may amend settings. Preserve the existing instance's
                     # configuration and attribute failures to the requested version.
                     try:
-                        new_model = self._model_initialiser(
-                            model_settings.model_copy(deep=True)
-                            if previous_loaded_model is not None
-                            else model_settings
+                        reservation = (
+                            self._model_capacity.reserve(
+                                model_settings,
+                                self._capacity_replicas(model_settings),
+                                registry_owned=True,
+                            )
+                            if self._model_capacity is not None
+                            else None
                         )
+                        try:
+                            new_model = self._model_initialiser(
+                                model_settings.model_copy(deep=True)
+                                if previous_loaded_model is not None
+                                else model_settings
+                            )
+                            if (
+                                reservation is not None
+                                and new_model._memory_reservation is not None
+                                and not new_model._memory_reservation._released
+                            ):
+                                raise ModelValidationError(
+                                    "Budgeted model loads require a fresh candidate"
+                                )
+                        except BaseException:
+                            if reservation is not None:
+                                reservation.release()
+                            raise
+                        new_model._memory_reservation = reservation
                     except asyncio.CancelledError:
                         # No preparation exists yet to settle this attempt.
                         self._finish_initial_load(attempt, failed=False)
@@ -459,6 +487,8 @@ class SingleModelRegistry:
             old.ready = False
         self._refresh_default()
         self._register(model)
+        if model._memory_reservation is not None:
+            model._memory_reservation.activate()
         # The router otherwise selects the old endpoint until the asynchronous
         # unload hooks run, even though the new instance is already published.
         for old in retired:
@@ -602,6 +632,17 @@ class SingleModelRegistry:
                     token = _model_load_hook.set(hook)
                     try:
                         loaded = await callback(model)
+                        if model._memory_reservation is not None:
+                            if (
+                                loaded._memory_reservation is not None
+                                and loaded._memory_reservation
+                                is not model._memory_reservation
+                            ):
+                                raise ModelValidationError(
+                                    "Load hooks cannot substitute another model "
+                                    "memory reservation"
+                                )
+                            loaded._memory_reservation = model._memory_reservation
                         # Load hooks can wrap the prepared model without moving
                         # its execution to another pool.
                         if loaded._dispatcher is None:
@@ -612,6 +653,10 @@ class SingleModelRegistry:
                         # methods but share the final instance's admission gate.
                         load_owner.model = model
                         hook_models.append(model)
+                        # The returned wrapper may already own resources. Adopt
+                        # its cleanup before rejecting its declared costs.
+                        if model._memory_reservation is not None:
+                            model._memory_reservation.check_settings(model.settings)
                         target = self._find_exact_version(model.version)
                         if target is not model:
                             await drain((target,))
@@ -660,6 +705,8 @@ class SingleModelRegistry:
                 return await model.load()
 
             check_load()
+            if model._memory_reservation is not None:
+                model._memory_reservation.check_settings(model.settings)
             preparation = asyncio.create_task(prepare())
             if not await asyncio.shield(preparation):
                 raise ModelLoadError(f"Model load returned False for {model_msg}.")
@@ -907,6 +954,8 @@ class SingleModelRegistry:
     ) -> asyncio.Task:
         task = self._cleanup_tasks.get(model)
         if task is None:
+            if model._memory_reservation is not None:
+                model._memory_reservation.retain_for_registry_cleanup()
             logger.debug(
                 "Cleanup pending for model %r version %r", model.name, model.version
             )
@@ -992,6 +1041,11 @@ class SingleModelRegistry:
         model: MLModel,
         preparation: asyncio.Task | None,
     ) -> None:
+        reservation = model._memory_reservation
+        dispatcher = model._dispatcher
+        budgeted = reservation is not None or bool(
+            model.settings.parameters and model.settings.parameters.memory_requirements
+        )
         if preparation is not None:
             try:
                 await asyncio.shield(preparation)
@@ -1010,7 +1064,22 @@ class SingleModelRegistry:
             failures = []
             for callback in self._on_model_unload:
                 try:
-                    model = await callback(model)
+                    unloaded = await callback(model)
+                    if reservation is not None:
+                        if (
+                            unloaded._memory_reservation is not None
+                            and unloaded._memory_reservation is not reservation
+                        ):
+                            raise ModelValidationError(
+                                "Unload hooks cannot substitute another model "
+                                "memory reservation"
+                            )
+                        # A metadata wrapper must keep cleanup bound to the
+                        # original native pool and reservation, even if it does
+                        # not copy the pool's private environment attributes.
+                        unloaded._memory_reservation = reservation
+                        unloaded._dispatcher = dispatcher
+                    model = unloaded
                 except Exception as error:
                     logger.error("Unload hook failed", exc_info=True)
                     failures.append(error)
@@ -1027,6 +1096,12 @@ class SingleModelRegistry:
                 raise ModelUnloadError(
                     f"{len(failures)} unload hook(s) failed for model '{model.name}'."
                 ) from failures[0]
+            # A completed unload must not advertise memory released while
+            # preparation still owns an undisposed native result in this process.
+            if budgeted:
+                check_preparation_cleanup()
+            if reservation is not None:
+                reservation.release()
             logger.info(f"Unloaded model '{model.name}' successfully.")
 
     def _find_exact_version(self, version: str | None) -> MLModel | None:
@@ -1101,6 +1176,8 @@ class MultiModelRegistry:
         on_model_unload: Sequence[ModelRegistryHook] = [],
         model_initialiser: ModelInitialiser = model_initialiser,
         model_operation_timeout: float = DEFAULT_MODEL_OPERATION_TIMEOUT,
+        model_capacity: ModelCapacity | None = None,
+        capacity_replicas: Callable[[ModelSettings], int] = lambda _: 1,
     ):
         # Locks outlive registry entries while any owner or waiter holds them.
         self._operation_locks: WeakValueDictionary[str, asyncio.Lock] = (
@@ -1114,6 +1191,8 @@ class MultiModelRegistry:
         self._model_operation_timeout = model_operation_timeout
         self._admission = InferenceAdmission()
         self._load_tasks: set[asyncio.Task] = set()
+        self._model_capacity = model_capacity
+        self._capacity_replicas = capacity_replicas
 
     def stop_loading(self) -> None:
         """Close load admission while retaining native work for cleanup."""
@@ -1162,6 +1241,8 @@ class MultiModelRegistry:
                 model_operation_timeout=self._model_operation_timeout,
                 load_failures=self._load_failures,
                 admission=self._admission,
+                model_capacity=self._model_capacity,
+                capacity_replicas=self._capacity_replicas,
             )
         owner = asyncio.current_task()
         assert owner is not None

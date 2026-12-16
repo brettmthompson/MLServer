@@ -7,6 +7,10 @@ booster from a file. ONNX reads and parses its graph, creates a native session a
 any configured CUDA Graph buffers, and extracts metadata. The default remains
 synchronous preparation for all four runtimes.
 
+[Model memory reservations](model-memory.md) can separately bound the memory
+promised to preparation, residency, replacement and worker recovery. The helper's
+one-job bound controls preparation concurrency; it is not a memory budget.
+
 To opt into bounded preparation in a dedicated thread, put this in the model's
 `model-settings.json`:
 
