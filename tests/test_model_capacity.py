@@ -1057,6 +1057,80 @@ async def test_helper_disposal_must_confirm_release_before_returning_memory(
             await registry.unload(name)
 
 
+@pytest.mark.parametrize("disposal_fails", [False, True])
+async def test_successful_load_cannot_hide_child_disposal_failure(
+    monkeypatch, disposal_fails
+):
+    from mlserver import preparation
+
+    monkeypatch.setattr(preparation, "_slot", Lock())
+    monkeypatch.setattr(preparation, "_failed_disposals", [])
+    capacity = ModelCapacity({"host": 100})
+    candidate = SumModel(_settings())
+    candidate.settings.parameters.preparation_thread = True
+    entered = asyncio.Event()
+    release = Event()
+    loop = asyncio.get_running_loop()
+    descriptors = []
+
+    def construct():
+        descriptor = os.open(os.devnull, os.O_RDONLY)
+        descriptors.append(descriptor)
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+        return descriptor
+
+    def discard(descriptor):
+        if disposal_fails:
+            raise RuntimeError("descriptor disposal failed")
+        os.close(descriptor)
+        descriptors.remove(descriptor)
+
+    async def load():
+        child = asyncio.create_task(
+            preparation.prepare_model(construct, candidate.settings, discard)
+        )
+        await entered.wait()
+        child.cancel()
+        release.set()
+        try:
+            await child
+        except asyncio.CancelledError:
+            # A custom runtime can swallow the child interruption and report
+            # a successful model load; the registry must still inspect owners.
+            pass
+        return True
+
+    monkeypatch.setattr(candidate, "load", load)
+    registry = MultiModelRegistry(
+        model_capacity=capacity, model_initialiser=lambda _: candidate
+    )
+    try:
+        if disposal_fails:
+            with pytest.raises(ModelLoadError, match="load and cleanup failed"):
+                await asyncio.wait_for(registry.load(candidate.settings), 5)
+            assert capacity.snapshot()["host"].reserved == 70
+            assert preparation._failed_disposals
+            os.fstat(descriptors[0])
+        else:
+            loaded = await asyncio.wait_for(registry.load(candidate.settings), 5)
+            assert loaded.ready
+            await asyncio.wait_for(registry.unload(loaded.name), 5)
+            assert capacity.snapshot()["host"].reserved == 0
+            assert not descriptors
+    finally:
+        release.set()
+        for descriptor in descriptors:
+            os.close(descriptor)
+        descriptors.clear()
+        preparation._failed_disposals.clear()
+        for name in list(registry._models):
+            try:
+                await registry.unload(name)
+            except Exception:
+                pass
+
+
 @pytest.mark.usefixtures("prometheus_registry")
 @pytest.mark.parametrize("workers", [0, 1])
 @pytest.mark.parametrize("protocol", ["rest", "grpc"])

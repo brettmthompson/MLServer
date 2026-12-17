@@ -72,6 +72,9 @@ clearing diagnostic frames. The original interruption still propagates with
 `cleanup_error` and `preparation_cleanup` attributes; the latter identifies the
 retained owner. Registry cleanup also associates owners created by nested runtime
 preparation tasks with the parent load, so their reservation remains charged.
+The registry also checks those owners after preparation reports success; a
+runtime cannot hide an unresolved child disposal by catching its interruption
+and returning `True`.
 Helper capacity is not returned. Further preparation and shutdown
 report `ModelLoadError` with the retained cleanup failure. This is an explicitly
 unrecoverable process state requiring a process restart; callbacks are not

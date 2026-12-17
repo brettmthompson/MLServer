@@ -730,6 +730,13 @@ class SingleModelRegistry:
             preparation = asyncio.create_task(prepare())
             if not await asyncio.shield(preparation):
                 raise ModelLoadError(f"Model load returned False for {model_msg}.")
+            # A runtime may catch a child preparation interruption and report
+            # success. Do not publish while that preparation still owns an
+            # undisposed result; the normal failure path retains the task and
+            # its reservation for cleanup reporting.
+            preparation_owners = preparation_cleanup_owners(preparation)
+            if preparation_owners:
+                check_preparation_cleanup(preparation_owners)
             # Runtime preparation may finalize or replace the settings that
             # determine the candidate's promised native costs. Revalidate the
             # original reservation before any publication or load-completion
