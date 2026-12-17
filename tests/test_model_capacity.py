@@ -900,6 +900,43 @@ async def test_unchanged_runtime_costs_allow_metadata_version_change():
     assert capacity.snapshot()["host"].reserved == 0
 
 
+async def test_cleanup_identity_uses_version_after_preparation_settles():
+    capacity = ModelCapacity({"host": 200})
+    entered, release = asyncio.Event(), asyncio.Event()
+    candidate = SumModel(_settings())
+
+    async def load():
+        entered.set()
+        await release.wait()
+        candidate.settings.parameters.version = "2"
+        return True
+
+    async def preserve_identity(model):
+        return model
+
+    candidate.load = load
+    registry = MultiModelRegistry(
+        model_capacity=capacity,
+        model_initialiser=lambda _: candidate,
+        on_model_unload=[preserve_identity],
+    )
+    operation = asyncio.create_task(registry.load(candidate.settings))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        registry.stop_loading()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(operation, 5)
+        await asyncio.wait_for(registry.wait_for_load_cleanup(), 5)
+        assert capacity.snapshot()["host"].reserved == 0
+    finally:
+        release.set()
+        await asyncio.gather(operation, return_exceptions=True)
+        if candidate.name in registry._models:
+            registry._on_model_unload.clear()
+            await registry.unload(candidate.name)
+
+
 @pytest.mark.parametrize("parallel_workers", [0, 1])
 async def test_model_memory_metrics_report_promises_by_allocation_and_phase(
     prometheus_registry, parallel_workers, tmp_path
@@ -936,8 +973,12 @@ async def test_model_memory_metrics_report_promises_by_allocation_and_phase(
 
 
 @pytest.mark.parametrize("disposal_fails", [False, True])
+@pytest.mark.parametrize(
+    ("child_task", "translate_child_failure"),
+    [(False, False), (True, False), (True, True)],
+)
 async def test_helper_disposal_must_confirm_release_before_returning_memory(
-    monkeypatch, disposal_fails
+    monkeypatch, disposal_fails, child_task, translate_child_failure
 ):
     from mlserver import preparation
 
@@ -964,7 +1005,19 @@ async def test_helper_disposal_must_confirm_release_before_returning_memory(
         descriptors.remove(descriptor)
 
     async def load():
-        await preparation.prepare_model(construct, candidate.settings, discard)
+        if child_task:
+            try:
+                await asyncio.create_task(
+                    preparation.prepare_model(construct, candidate.settings, discard)
+                )
+            except asyncio.CancelledError:
+                if translate_child_failure:
+                    raise RuntimeError("translated child preparation failure")
+                raise
+        else:
+            # Keep the direct case as a control for the nested-task ownership
+            # path above.
+            await preparation.prepare_model(construct, candidate.settings, discard)
         return True
 
     monkeypatch.setattr(candidate, "load", load)

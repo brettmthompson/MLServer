@@ -9,7 +9,11 @@ from functools import cmp_to_key, partial
 from prometheus_client import Counter
 
 from .context import model_context, model_load_context
-from .preparation import check_preparation_cleanup, preparation_cleanup_owner
+from .preparation import (
+    check_preparation_cleanup,
+    preparation_cleanup_owners,
+    preparation_cleanup_scope,
+)
 from .model import MLModel
 from .model_capacity import ModelCapacity
 from .inference_lifetime import InferenceAdmission, ModelInstanceMap
@@ -699,10 +703,25 @@ class SingleModelRegistry:
             # thread which asyncio cancellation cannot stop. An abandoned load
             # is cleaned only after this exact preparation has settled.
             async def prepare() -> bool:
-                # The coroutine may first run after shutdown invalidated the
-                # operation which scheduled it. Do not start native work then.
-                check_load()
-                return await model.load()
+                with preparation_cleanup_scope() as preparation_owners:
+                    try:
+                        # The coroutine may first run after shutdown invalidated
+                        # the operation which scheduled it. Do not start native
+                        # work then.
+                        check_load()
+                        return await model.load()
+                    finally:
+                        # A runtime may delegate preparation to a child task.
+                        # Preserve owners created in that inherited context on
+                        # the registry-visible task as well.
+                        if preparation_owners:
+                            current = asyncio.current_task()
+                            if current is not None:
+                                setattr(
+                                    current,
+                                    "_preparation_cleanup_owners",
+                                    tuple(preparation_owners),
+                                )
 
             check_load()
             reservation = model._memory_reservation
@@ -1050,16 +1069,15 @@ class SingleModelRegistry:
     ) -> None:
         reservation = model._memory_reservation
         dispatcher = model._dispatcher
-        original_identity = (model.name, model.version)
         budgeted = reservation is not None or bool(
             model.settings.parameters and model.settings.parameters.memory_requirements
         )
-        preparation_owner = None
+        preparation_owners = preparation_cleanup_owners(None)
         if preparation is not None:
             try:
                 await asyncio.shield(preparation)
             except asyncio.CancelledError:
-                preparation_owner = preparation_cleanup_owner(preparation)
+                preparation_owners = preparation_cleanup_owners(preparation)
                 if preparation.cancelled():
                     raise ModelUnloadError(
                         "Preparation was cancelled before settlement; "
@@ -1070,7 +1088,11 @@ class SingleModelRegistry:
                 # The caller or the abandoned preparation's observer reports
                 # this error. Cleanup must still release partially built state.
                 pass
-            preparation_owner = preparation_cleanup_owner(preparation)
+            preparation_owners = preparation_cleanup_owners(preparation)
+        # Runtime preparation may finalize metadata such as version. Identity
+        # checks must compare the settled candidate, not its pre-preparation
+        # settings.
+        original_identity = (model.name, model.version)
         with model_context(model.settings):
             failures = []
             for callback in self._on_model_unload:
@@ -1113,8 +1135,8 @@ class SingleModelRegistry:
                 ) from failures[0]
             # A completed unload must not advertise memory released while
             # preparation still owns an undisposed native result in this process.
-            if budgeted and preparation_owner is not None:
-                check_preparation_cleanup(preparation_owner)
+            if budgeted and preparation_owners:
+                check_preparation_cleanup(preparation_owners)
             if reservation is not None:
                 reservation.release()
             logger.info(f"Unloaded model '{model.name}' successfully.")

@@ -3,10 +3,12 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import Lock
 import traceback
-from typing import Any, Callable, Generic, TypeVar
+from contextvars import ContextVar
+from typing import Any, Callable, Generic, Iterator, TypeVar
 
 from .context import check_model_load_current
 from .errors import ModelLoadError
@@ -29,6 +31,20 @@ class _FailedDisposal(Generic[T]):
 
 
 _failed_disposals: list[_FailedDisposal[Any]] = []
+_preparation_scope: ContextVar[list[_FailedDisposal[Any]] | None] = ContextVar(
+    "preparation_cleanup_scope", default=None
+)
+
+
+@contextmanager
+def preparation_cleanup_scope() -> Iterator[list[_FailedDisposal[Any]]]:
+    """Collect failed-disposal owners created by nested preparation tasks."""
+    owners: list[_FailedDisposal[Any]] = []
+    token = _preparation_scope.set(owners)
+    try:
+        yield owners
+    finally:
+        _preparation_scope.reset(token)
 
 
 def preparation_cleanup_owner(source: object | None) -> _FailedDisposal[Any] | None:
@@ -42,16 +58,31 @@ def preparation_cleanup_owner(source: object | None) -> _FailedDisposal[Any] | N
     return owner if isinstance(owner, _FailedDisposal) else None
 
 
+def preparation_cleanup_owners(
+    source: object | None,
+) -> tuple[_FailedDisposal[Any], ...]:
+    """Return every failed-disposal owner associated with a preparation."""
+    if source is None:
+        return ()
+    owners = getattr(source, "_preparation_cleanup_owners", None)
+    if owners is not None:
+        return tuple(owner for owner in owners if isinstance(owner, _FailedDisposal))
+    owner = preparation_cleanup_owner(source)
+    return (owner,) if owner is not None else ()
+
+
 def check_preparation_cleanup(
-    owner: _FailedDisposal[Any] | None = None,
+    owner: _FailedDisposal[Any] | tuple[_FailedDisposal[Any], ...] | None = None,
 ) -> None:
     """Report unrecoverable disposal without retrying a possibly partial callback."""
     with _disposal_lock:
-        failures = tuple(
-            failure
-            for failure in _failed_disposals
-            if owner is None or failure is owner
-        )
+        if owner is None:
+            failures = tuple(_failed_disposals)
+        else:
+            owners = (owner,) if isinstance(owner, _FailedDisposal) else owner
+            failures = tuple(
+                failure for failure in _failed_disposals if failure in owners
+            )
     if failures:
         error = ModelLoadError(
             "Model preparation cleanup failed; resources remain owned and "
@@ -74,9 +105,14 @@ def _discard_result(
         # are cleared, even if callers drop the original interruption.
         with _disposal_lock:
             _failed_disposals.append(owner)
+        scope = _preparation_scope.get()
+        if scope is not None:
+            scope.append(owner)
         task = asyncio.current_task()
         if task is not None:
             setattr(task, "_preparation_cleanup_owner", owner)
+            existing = getattr(task, "_preparation_cleanup_owners", ())
+            setattr(task, "_preparation_cleanup_owners", (*existing, owner))
         setattr(interruption, "cleanup_error", error)
         setattr(interruption, "preparation_cleanup", owner)
         _clear_preparation_frames(error)

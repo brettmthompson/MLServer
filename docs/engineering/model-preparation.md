@@ -70,7 +70,9 @@ If disposal raises after cancellation or load invalidation, the process retains
 the exact result, callback, cleanup error and initiating interruption before
 clearing diagnostic frames. The original interruption still propagates with
 `cleanup_error` and `preparation_cleanup` attributes; the latter identifies the
-retained owner. Helper capacity is not returned. Further preparation and shutdown
+retained owner. Registry cleanup also associates owners created by nested runtime
+preparation tasks with the parent load, so their reservation remains charged.
+Helper capacity is not returned. Further preparation and shutdown
 report `ModelLoadError` with the retained cleanup failure. This is an explicitly
 unrecoverable process state requiring a process restart; callbacks are not
 automatically retried, and repeated cancellation or shutdown cannot erase the
