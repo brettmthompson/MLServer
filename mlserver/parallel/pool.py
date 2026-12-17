@@ -10,8 +10,12 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from prometheus_client import Counter
 
 from ..model import MLModel
-from ..model_capacity import ModelCapacity, MemoryReservation
-from ..errors import ModelLoadError, ModelValidationError
+from ..model_capacity import (
+    ModelCapacity,
+    ModelCapacityExhausted,
+    MemoryReservation,
+)
+from ..errors import ModelValidationError
 from ..registry import _LoadObserver, _LoadOutcome, _model_load_hook
 from ..utils import defer_cancellation, with_operation_lock, create_task_independent
 from ..types import InferenceRequest, InferenceResponse
@@ -191,6 +195,7 @@ class InferencePool:
         # incarnation reuses their PID. Keep both resource owners by identity.
         self._closing_workers: dict[int, Worker] = {}
         self._restart_tasks: set[asyncio.Task] = set()
+        self._restart_lock = asyncio.Lock()
         self._recovery_task: asyncio.Task | None = None
         self._staged: dict[ParallelModel, asyncio.Future] = {}
         self._quarantined_workers: dict[int, Worker] = {}
@@ -410,13 +415,44 @@ class InferencePool:
         await self._finish_restart()
 
     async def _finish_restart(self) -> None:
-        try:
-            await self._start_worker()
-        except Exception:
-            logger.error(
-                f"Failed to start replacement worker on {self.name}",
-                exc_info=True,
-            )
+        # Serialize replacement owners and retain one cancellable owner while
+        # temporary capacity exhaustion is resolved. This is a single retry
+        # obligation per pool with capped exponential backoff, not a queue of
+        # restart attempts.
+        async with self._restart_lock:
+            delay = 0.5
+            while not self._closing:
+                if self._live_worker_count() >= self._settings.parallel_workers:
+                    return
+                try:
+                    await self._start_worker()
+                    return
+                except ModelCapacityExhausted:
+                    logger.warning(
+                        "Replacement worker for %s is waiting for model memory "
+                        "capacity; retrying with backoff",
+                        self.name,
+                        exc_info=True,
+                    )
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 5.0)
+                except Exception:
+                    logger.error(
+                        f"Failed to start replacement worker on {self.name}",
+                        exc_info=True,
+                    )
+                    return
+
+    def _live_worker_count(self) -> int:
+        owners = {
+            *self._workers.values(),
+            *self._starting_workers.values(),
+            *self._closing_workers.values(),
+            *self._unstarted_workers,
+        }
+        return sum(
+            worker.pid is not None and worker.exitcode is None for worker in owners
+        )
 
     async def _start_worker(self) -> Worker | None:
         # Wait without the pool lock: lifecycle completion may need that lock.
@@ -442,17 +478,8 @@ class InferencePool:
         if self._closing:
             return None
         if self._model_capacity.enabled:
-            owners = {
-                *self._workers.values(),
-                *self._starting_workers.values(),
-                *self._closing_workers.values(),
-                *self._unstarted_workers,
-            }
-            live = sum(
-                worker.pid is not None and worker.exitcode is None for worker in owners
-            )
-            if live >= self._settings.parallel_workers:
-                raise ModelLoadError("No unused worker memory reservation slot")
+            if self._live_worker_count() >= self._settings.parallel_workers:
+                raise ModelCapacityExhausted("No unused worker memory reservation slot")
         reservation = self._model_capacity.reserve_recovery(
             [
                 *self._worker_registry.models,

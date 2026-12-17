@@ -65,9 +65,13 @@ all four integer byte amounts, measured **per native model copy**:
 
 These values illustrate configuration, not measured production defaults. This
 CPU example charges only host memory. For a GPU model, configure the assigned
-GPU budget, worker-context allowance and per-copy estimates. A model
-spanning allocations declares every affected key. Missing estimates or unknown
-keys reject loading; disabled budgets ignore estimates for admission.
+GPU budget, worker-context allowance and per-copy estimates. A model spanning
+allocations must declare every allocation it actually uses. An empty estimate
+map or an unknown declared key rejects loading, but the ledger cannot infer an
+omitted resource: for example, a GPU model that declares only a valid host
+estimate can pass and reserve zero GPU bytes. Operators must verify that the
+estimates cover every affected allocation. Disabled budgets ignore estimates
+for admission.
 
 `resident_bytes` covers the loaded instance. `preparation_bytes` adds temporary
 construction, parsing and warmup memory beyond residency. `execution_bytes`
@@ -91,6 +95,9 @@ is rejected without retiring or unloading that active instance. Use a fresh
 candidate for each load operation. Estimates must be supplied before loading and cover
 the runtime and worker hooks' complete construction/execution envelope;
 worker-local parameter changes do not retune the parent's reservation.
+The registry rechecks the candidate's declared costs after runtime preparation
+and before publication; a changed or missing estimate rejects that candidate
+without resizing the original reservation.
 
 During registry-managed preparation or unload, worker cleanup settles only the
 pool's part. The registry keeps the complete charge until frontend unload
@@ -128,10 +135,13 @@ preparation estimates, conservatively, even though replay is sequential. The
 temporary recovery charge ends after successful replay or confirmed retirement;
 successful replay retains the replacement's worker allowance. Uncertain
 retirement keeps its charge owned. The worker becomes routable only after
-restoration. Capacity rejection stops that restart attempt and is logged;
-remaining healthy workers keep their existing routing. There is no automatic
-capacity-wait queue or retry loop. Restore capacity and perform a controlled
-server restart when operational recovery is needed. Failed terminal pool cleanup
+restoration. Capacity rejection retains one pool-owned replacement obligation;
+that owner retries with exponential backoff capped at a bounded delay and is
+cancelled when the pool closes.
+It does not create a queue of restart attempts. Remaining healthy workers keep
+their existing routing while capacity is unavailable. If capacity cannot be
+restored, a controlled server restart remains the operational fallback. Failed
+terminal pool cleanup
 continues to report its retained failure and reservations until process restart.
 
 Calibrate against fixed artifacts, dependency versions, CPU thread settings,

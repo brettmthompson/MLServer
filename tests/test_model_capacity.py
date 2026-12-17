@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from collections import UserDict
 import gc
 import os
 from threading import Barrier, Event, Lock
@@ -10,9 +11,10 @@ import weakref
 
 import pytest
 
-from mlserver.errors import ModelLoadError, ModelValidationError
+from mlserver.errors import ModelLoadError, ModelUnloadError, ModelValidationError
 from mlserver.inference_lifetime import own_inference_task
 from mlserver.model_capacity import ModelCapacity
+from mlserver import preparation
 from mlserver.registry import MultiModelRegistry
 from mlserver.server import MLServer
 from mlserver.settings import (
@@ -52,6 +54,17 @@ def _settings(name="a", resident=40, preparation=20, execution=5, margin=5):
     )
 
 
+def _runtime_finalizing_model(settings, finalize):
+    model = SumModel(settings)
+
+    async def load():
+        finalize(model.settings)
+        return True
+
+    model.load = load
+    return model
+
+
 @pytest.mark.parametrize("amount", [0, -1, True, 1.5, "100"])
 def test_memory_budgets_require_positive_integer_bytes(amount):
     with pytest.raises(ValueError):
@@ -71,6 +84,39 @@ def test_memory_estimates_reject_invalid_units(field):
         ModelMemoryEstimate(**estimate)
 
 
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("resident_bytes", -1),
+        ("preparation_bytes", -1),
+        ("execution_bytes", -1),
+        ("margin_bytes", -1),
+    ],
+)
+def test_capacity_rejects_programmatic_invalid_estimates(field, value):
+    settings = _settings()
+    estimate = settings.parameters.memory_requirements["host"]
+    settings.parameters.memory_requirements["host"] = estimate.model_copy(
+        update={field: value}
+    )
+    with pytest.raises(ModelValidationError, match="Invalid model memory estimate"):
+        ModelCapacity({"host": 100}).reserve(settings)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("model_memory_budgets", UserDict({"host": True})),
+        ("model_memory_budgets", UserDict({"host": "100"})),
+        ("model_memory_worker_overhead", UserDict({"host": True})),
+        ("model_memory_worker_overhead", UserDict({"host": "100"})),
+    ],
+)
+def test_memory_settings_validate_mapping_values(field, value):
+    with pytest.raises(ValueError):
+        Settings(**{field: value})
+
+
 def test_budget_environment_and_disabled_compatibility(monkeypatch):
     monkeypatch.setenv("MLSERVER_MODEL_MEMORY_BUDGETS", '{"host":100}')
     assert Settings().model_memory_budgets == {"host": 100}
@@ -78,6 +124,13 @@ def test_budget_environment_and_disabled_compatibility(monkeypatch):
     assert (
         capacity.reserve(ModelSettings(name="legacy", implementation=SumModel)) is None
     )
+    legacy = ModelSettings(
+        name="legacy",
+        implementation=SumModel,
+        parameters=ModelParameters(memory_requirements="auto"),
+    )
+    assert legacy.parameters.memory_requirements == "auto"
+    assert capacity.reserve(legacy) is None
     assert capacity.snapshot() == {}
 
 
@@ -526,6 +579,14 @@ async def test_unload_keeps_reservation_for_detached_inference(monkeypatch):
         unloaded.set()
         return True
 
+    drain_reached = asyncio.Event()
+    original_wait = registry._admission._wait
+
+    async def wait(models):
+        drain_reached.set()
+        await original_wait(models)
+
+    monkeypatch.setattr(registry._admission, "_wait", wait)
     monkeypatch.setattr(model, "unload", unload)
     with registry._admission.accept(model, model.name):
         owned = asyncio.create_task(work())
@@ -534,7 +595,7 @@ async def test_unload_keeps_reservation_for_detached_inference(monkeypatch):
     try:
         await wait_for_event_or_task(entered, owned)
         operation = asyncio.create_task(registry.unload(model.name))
-        await asyncio.sleep(0)
+        await asyncio.wait_for(drain_reached.wait(), 5)
         assert not unloaded.is_set()
         assert capacity.snapshot()["host"].resident == 50
         release.set()
@@ -612,6 +673,51 @@ async def test_unload_wrapper_cannot_lose_the_exact_reservation():
     assert capacity.snapshot()["host"].reserved == 0
 
 
+async def test_unload_hook_cannot_substitute_model_identity():
+    capacity = ModelCapacity({"host": 100})
+
+    async def wrap(model):
+        settings = model.settings.model_copy(deep=True)
+        settings.name = "other"
+        return SumModel(settings)
+
+    registry = MultiModelRegistry(model_capacity=capacity, on_model_unload=[wrap])
+    model = await registry.load(_settings())
+    try:
+        with pytest.raises(ModelUnloadError, match="Failed to unload"):
+            await registry.unload(model.name)
+        assert capacity.snapshot()["host"].reserved == 50
+        registry._on_model_unload.clear()
+        await registry.unload(model.name)
+    finally:
+        registry._on_model_unload.clear()
+        if model.name in registry._models:
+            await registry.unload(model.name)
+    assert capacity.snapshot()["host"].reserved == 0
+
+
+async def test_failed_preparation_disposal_does_not_block_unrelated_unload():
+    capacity = ModelCapacity({"host": 200})
+    registry = MultiModelRegistry(model_capacity=capacity)
+    await registry.load(_settings("first"))
+    second = await registry.load(_settings("second"))
+    owner = preparation._FailedDisposal(
+        object(),
+        lambda result: None,
+        RuntimeError("cleanup failed"),
+        asyncio.CancelledError(),
+    )
+    preparation._failed_disposals.append(owner)
+    try:
+        await registry.unload(second.name)
+        assert capacity.snapshot()["host"].resident == 50
+    finally:
+        preparation._failed_disposals.remove(owner)
+        for name in list(registry._models):
+            await registry.unload(name)
+    assert capacity.snapshot()["host"].reserved == 0
+
+
 @pytest.mark.parametrize("wrap", [False, True])
 async def test_load_hook_keeps_the_candidates_exact_reservation(wrap):
     capacity = ModelCapacity({"host": 200})
@@ -660,6 +766,138 @@ async def test_reused_candidate_rejected_without_erasing_active_generation():
         assert capacity.snapshot()["host"].resident == 50
     finally:
         await registry.unload(candidate.name)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [("missing", "memory_requirements"), ("increased", "reserved model memory")],
+)
+async def test_runtime_cost_changes_are_rejected_before_fresh_publication(
+    change, message
+):
+    capacity = ModelCapacity({"host": 200})
+
+    def initialize(settings):
+        def finalize(current):
+            if current.parameters is None:
+                return
+            if change == "missing":
+                current.parameters.memory_requirements = {}
+            else:
+                estimate = current.parameters.memory_requirements["host"]
+                current.parameters.memory_requirements["host"] = estimate.model_copy(
+                    update={"resident_bytes": 300}
+                )
+
+        return _runtime_finalizing_model(settings, finalize)
+
+    registry = MultiModelRegistry(model_capacity=capacity, model_initialiser=initialize)
+    try:
+        with pytest.raises(ModelValidationError, match=message):
+            await registry.load(_settings())
+    finally:
+        if "a" in registry._models:
+            await registry.unload("a")
+    assert "a" not in registry._models
+    assert capacity.snapshot()["host"].reserved == 0
+
+
+@pytest.mark.parametrize("change", ["missing", "increased"])
+async def test_runtime_cost_change_preserves_previous_generation(change):
+    capacity = ModelCapacity({"host": 200})
+    calls = 0
+
+    def initialize(settings):
+        nonlocal calls
+        calls += 1
+
+        def finalize(current):
+            if calls > 1 and current.parameters is not None:
+                if change == "missing":
+                    current.parameters.memory_requirements = {}
+                else:
+                    estimate = current.parameters.memory_requirements["host"]
+                    current.parameters.memory_requirements["host"] = (
+                        estimate.model_copy(update={"resident_bytes": 300})
+                    )
+
+        return _runtime_finalizing_model(settings, finalize)
+
+    registry = MultiModelRegistry(model_capacity=capacity, model_initialiser=initialize)
+    old = await registry.load(_settings())
+    try:
+        with pytest.raises(ModelValidationError, match="memory_requirements|reserved"):
+            await registry.load(_settings())
+        assert await registry.get_model(old.name, old.version) is old
+        assert old.ready
+        assert capacity.snapshot()["host"].resident == 50
+        assert capacity.snapshot()["host"].preparing == 0
+    finally:
+        await registry.unload(old.name)
+    assert capacity.snapshot()["host"].reserved == 0
+
+
+async def test_runtime_cost_mismatch_retains_candidate_if_cleanup_fails():
+    capacity = ModelCapacity({"host": 200})
+    calls = 0
+    cleanup_fails = True
+
+    def initialize(settings):
+        nonlocal calls
+        calls += 1
+
+        def finalize(current):
+            if calls > 1 and current.parameters is not None:
+                current.parameters.memory_requirements = {}
+
+        model = _runtime_finalizing_model(settings, finalize)
+        if calls > 1:
+
+            async def unload():
+                if cleanup_fails:
+                    raise RuntimeError("candidate cleanup failed")
+                return True
+
+            model.unload = unload
+        return model
+
+    registry = MultiModelRegistry(model_capacity=capacity, model_initialiser=initialize)
+    old = await registry.load(_settings())
+    try:
+        with pytest.raises(ModelLoadError, match="load and cleanup failed"):
+            await registry.load(_settings())
+        assert await registry.get_model(old.name, old.version) is old
+        assert old.ready
+        assert capacity.snapshot()["host"].reserved == 120
+        assert registry._models[old.name]._cleanup_tasks
+        cleanup_fails = False
+        await registry.unload(old.name)
+    finally:
+        if old.name in registry._models:
+            cleanup_fails = False
+            await registry.unload(old.name)
+    assert capacity.snapshot()["host"].reserved == 0
+
+
+async def test_unchanged_runtime_costs_allow_metadata_version_change():
+    capacity = ModelCapacity({"host": 200})
+
+    def initialize(settings):
+        def finalize(current):
+            if current.parameters is not None:
+                current.parameters.version = "2"
+
+        return _runtime_finalizing_model(settings, finalize)
+
+    registry = MultiModelRegistry(model_capacity=capacity, model_initialiser=initialize)
+    model = await registry.load(_settings())
+    try:
+        assert model.version == "2"
+        assert model.ready
+        assert capacity.snapshot()["host"].resident == 50
+    finally:
+        await registry.unload(model.name)
+    assert capacity.snapshot()["host"].reserved == 0
 
 
 @pytest.mark.parametrize("parallel_workers", [0, 1])

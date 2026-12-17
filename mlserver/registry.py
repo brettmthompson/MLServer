@@ -9,7 +9,7 @@ from functools import cmp_to_key, partial
 from prometheus_client import Counter
 
 from .context import model_context, model_load_context
-from .preparation import check_preparation_cleanup
+from .preparation import check_preparation_cleanup, preparation_cleanup_owner
 from .model import MLModel
 from .model_capacity import ModelCapacity
 from .inference_lifetime import InferenceAdmission, ModelInstanceMap
@@ -705,11 +705,18 @@ class SingleModelRegistry:
                 return await model.load()
 
             check_load()
-            if model._memory_reservation is not None:
-                model._memory_reservation.check_settings(model.settings)
+            reservation = model._memory_reservation
+            if reservation is not None:
+                reservation.check_settings(model.settings)
             preparation = asyncio.create_task(prepare())
             if not await asyncio.shield(preparation):
                 raise ModelLoadError(f"Model load returned False for {model_msg}.")
+            # Runtime preparation may finalize or replace the settings that
+            # determine the candidate's promised native costs. Revalidate the
+            # original reservation before any publication or load-completion
+            # callback; never resize an already allocated reservation.
+            if reservation is not None:
+                reservation.check_settings(model.settings)
             # Runtime preparation can also change the version selected at
             # publication. Drain the final displaced instance before commit.
             target = self._find_exact_version(model.version)
@@ -1043,13 +1050,16 @@ class SingleModelRegistry:
     ) -> None:
         reservation = model._memory_reservation
         dispatcher = model._dispatcher
+        original_identity = (model.name, model.version)
         budgeted = reservation is not None or bool(
             model.settings.parameters and model.settings.parameters.memory_requirements
         )
+        preparation_owner = None
         if preparation is not None:
             try:
                 await asyncio.shield(preparation)
             except asyncio.CancelledError:
+                preparation_owner = preparation_cleanup_owner(preparation)
                 if preparation.cancelled():
                     raise ModelUnloadError(
                         "Preparation was cancelled before settlement; "
@@ -1060,11 +1070,16 @@ class SingleModelRegistry:
                 # The caller or the abandoned preparation's observer reports
                 # this error. Cleanup must still release partially built state.
                 pass
+            preparation_owner = preparation_cleanup_owner(preparation)
         with model_context(model.settings):
             failures = []
             for callback in self._on_model_unload:
                 try:
                     unloaded = await callback(model)
+                    if (unloaded.name, unloaded.version) != original_identity:
+                        raise ModelValidationError(
+                            "Unload hooks cannot substitute another model identity"
+                        )
                     if reservation is not None:
                         if (
                             unloaded._memory_reservation is not None
@@ -1098,8 +1113,8 @@ class SingleModelRegistry:
                 ) from failures[0]
             # A completed unload must not advertise memory released while
             # preparation still owns an undisposed native result in this process.
-            if budgeted:
-                check_preparation_cleanup()
+            if budgeted and preparation_owner is not None:
+                check_preparation_cleanup(preparation_owner)
             if reservation is not None:
                 reservation.release()
             logger.info(f"Unloaded model '{model.name}' successfully.")

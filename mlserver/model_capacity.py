@@ -8,6 +8,10 @@ from .errors import ModelLoadError, ModelValidationError
 from .settings import ModelMemoryEstimate, ModelSettings
 
 
+class ModelCapacityExhausted(ModelLoadError):
+    """A reservation failed because a currently owned budget is insufficient."""
+
+
 @dataclass(frozen=True)
 class MemoryUsage:
     """A management snapshot, not an observation of RSS or device allocation."""
@@ -163,15 +167,47 @@ class ModelCapacity:
         return bool(self.budgets)
 
     def estimates(self, settings: ModelSettings) -> dict[str, ModelMemoryEstimate]:
-        estimates = (
+        raw_estimates = (
             settings.parameters.memory_requirements if settings.parameters else {}
         )
-        if self.enabled and not estimates:
+        if not self.enabled:
+            return {}
+        if not isinstance(raw_estimates, dict) or not raw_estimates:
             raise ModelValidationError(
                 f"Model {settings.name!r} requires measured memory_requirements"
             )
+        estimates: dict[str, ModelMemoryEstimate] = {}
+        for key, value in raw_estimates.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ModelValidationError(
+                    "Model memory allocations require nonempty string keys"
+                )
+            if not isinstance(value, ModelMemoryEstimate):
+                try:
+                    value = ModelMemoryEstimate.model_validate(value)
+                except Exception as error:
+                    raise ModelValidationError(
+                        f"Invalid model memory estimate for allocation {key!r}"
+                    ) from error
+            values = value.model_dump()
+            if (
+                type(values["resident_bytes"]) is not int
+                or values["resident_bytes"] <= 0
+                or any(
+                    type(values[field]) is not int or values[field] < 0
+                    for field in (
+                        "preparation_bytes",
+                        "execution_bytes",
+                        "margin_bytes",
+                    )
+                )
+            ):
+                raise ModelValidationError(
+                    f"Invalid model memory estimate for allocation {key!r}"
+                )
+            estimates[key] = value
         unknown = estimates.keys() - self.budgets.keys()
-        if self.enabled and unknown:
+        if unknown:
             raise ModelValidationError(
                 f"Unknown model memory allocations: {sorted(unknown)}"
             )
@@ -266,6 +302,11 @@ class ModelCapacity:
             required: dict[str, int] = {}
             for reservation in reservations:
                 for key, amount in reservation.amounts().items():
+                    if type(amount) is not int or amount < 0:
+                        raise ModelValidationError(
+                            "Model memory reservations require nonnegative integer "
+                            "byte amounts"
+                        )
                     if key not in used:
                         raise ModelValidationError(
                             f"Unknown worker memory allocation: {key!r}"
@@ -273,7 +314,7 @@ class ModelCapacity:
                     required[key] = required.get(key, 0) + amount
             for key, amount in required.items():
                 if used[key] + amount > self.budgets[key]:
-                    raise ModelLoadError(
+                    raise ModelCapacityExhausted(
                         f"Model memory capacity exhausted for {key!r}: "
                         f"{used[key]} reserved + {amount} requested exceeds "
                         f"{self.budgets[key]} bytes"

@@ -31,10 +31,27 @@ class _FailedDisposal(Generic[T]):
 _failed_disposals: list[_FailedDisposal[Any]] = []
 
 
-def check_preparation_cleanup() -> None:
+def preparation_cleanup_owner(source: object | None) -> _FailedDisposal[Any] | None:
+    """Return the failed-disposal owner attached to a preparation source."""
+    if source is None:
+        return None
+    owner = getattr(source, "_preparation_cleanup_owner", None)
+    if owner is not None:
+        return owner
+    owner = getattr(source, "preparation_cleanup", None)
+    return owner if isinstance(owner, _FailedDisposal) else None
+
+
+def check_preparation_cleanup(
+    owner: _FailedDisposal[Any] | None = None,
+) -> None:
     """Report unrecoverable disposal without retrying a possibly partial callback."""
     with _disposal_lock:
-        failures = tuple(_failed_disposals)
+        failures = tuple(
+            failure
+            for failure in _failed_disposals
+            if owner is None or failure is owner
+        )
     if failures:
         error = ModelLoadError(
             "Model preparation cleanup failed; resources remain owned and "
@@ -57,6 +74,9 @@ def _discard_result(
         # are cleared, even if callers drop the original interruption.
         with _disposal_lock:
             _failed_disposals.append(owner)
+        task = asyncio.current_task()
+        if task is not None:
+            setattr(task, "_preparation_cleanup_owner", owner)
         setattr(interruption, "cleanup_error", error)
         setattr(interruption, "preparation_cleanup", owner)
         _clear_preparation_frames(error)

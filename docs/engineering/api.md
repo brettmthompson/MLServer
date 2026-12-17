@@ -623,7 +623,7 @@ class MyModel(MLModel):
 | `parameters.version` | string | No | Model version |
 | `parameters.uri` | string | No | Path to model artifact |
 | `parameters.preparation_thread` | bool | No | Opt into bounded threaded preparation in supporting runtimes; defaults to `false`. See [model preparation](model-preparation.md) for runtime support, capacity and lifecycle behavior. |
-| `parameters.memory_requirements` | object | No | Measured per-copy resident, preparation, execution and margin bytes by allocation. Required when model memory budgets are enabled. See [model memory reservations](model-memory.md). |
+| `parameters.memory_requirements` | object | No | Measured per-copy resident, preparation, execution and margin bytes by allocation. Required when model memory budgets are enabled; legacy non-accounting values remain ignored when budgets are disabled. See [model memory reservations](model-memory.md). |
 | `parameters.content_type` | string | No | Default codec for this model |
 | `max_batch_size` | int | No | Adaptive batching max batch size |
 | `max_batch_time` | float | No | Adaptive batching max wait time (seconds) |

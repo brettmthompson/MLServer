@@ -257,19 +257,50 @@ async def test_worker_recovery_requires_temporary_headroom_before_spawn(
         killed = next(iter(pool._workers.values()))
         await kill_between_response_writes(killed, pool._responses)
         async with asyncio.timeout(20):
-            while "Failed to start replacement worker" not in caplog.text:
+            while "waiting for model memory capacity" not in caplog.text:
                 await asyncio.sleep(0.01)
         assert "capacity exhausted" in caplog.text
         assert len(pool._workers) == 1 and not pool._starting_workers
         assert server._model_capacity.snapshot()["host"].reserved == 140 + 3 * overhead
         assert (await a.predict(inference_request)).outputs[0].data.root == [6]
         await registry.unload(other.name)
-        await pool._start_worker()
-        assert len(pool._workers) == 2
+        async with asyncio.timeout(20):
+            while len(pool._workers) != 2 or set(pool._workers) != set(
+                pool._dispatcher._ready_workers
+            ):
+                await asyncio.sleep(0.01)
         assert set(pool._workers) == set(pool._dispatcher._ready_workers)
         assert server._model_capacity.snapshot()["host"].resident == 100
         assert server._model_capacity.snapshot()["host"].recovery == 0
         assert server._model_capacity.snapshot()["host"].worker == 2 * overhead
+        assert (await a.predict(inference_request)).outputs[0].data.root == [6]
+
+
+@pytest.mark.parametrize("transport", ["queue", "zmq"])
+async def test_single_worker_recovery_retries_after_capacity_release(
+    tmp_path, sum_model_settings, inference_request, caplog, transport
+):
+    async with _server(tmp_path, workers=1, budget=80, transport=transport) as server:
+        registry = server._model_registry
+        a = await registry.load(_memory(sum_model_settings, "a"))
+        await registry.load(
+            _memory(
+                sum_model_settings, "other", resident=10, temporary=0, group="other"
+            )
+        )
+        pool = server._inference_pool_registry._default_pool
+        killed = next(iter(pool._workers.values()))
+        await kill_between_response_writes(killed, pool._responses)
+        async with asyncio.timeout(20):
+            while "waiting for model memory capacity" not in caplog.text:
+                await asyncio.sleep(0.01)
+        assert not pool._workers
+        await registry.unload("other")
+        async with asyncio.timeout(20):
+            while len(pool._workers) != 1 or set(pool._workers) != set(
+                pool._dispatcher._ready_workers
+            ):
+                await asyncio.sleep(0.01)
         assert (await a.predict(inference_request)).outputs[0].data.root == [6]
 
 

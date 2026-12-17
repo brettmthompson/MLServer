@@ -7,6 +7,7 @@ import re
 import sys
 import uuid
 import warnings
+from collections.abc import Mapping
 from contextlib import contextmanager
 from functools import lru_cache
 
@@ -396,7 +397,7 @@ class Settings(BaseSettings):
     @field_validator("model_memory_worker_overhead", mode="before")
     @classmethod
     def _validate_worker_memory_overhead(cls, value: Any) -> Any:
-        if isinstance(value, dict) and any(
+        if isinstance(value, Mapping) and any(
             not isinstance(key, str)
             or not key.strip()
             or type(amount) is not int
@@ -423,7 +424,7 @@ class Settings(BaseSettings):
     @field_validator("model_memory_budgets", mode="before")
     @classmethod
     def _validate_model_memory_budgets(cls, value: Any) -> Any:
-        if isinstance(value, dict) and any(
+        if isinstance(value, Mapping) and any(
             not isinstance(key, str)
             or not key.strip()
             or type(amount) is not int
@@ -763,13 +764,29 @@ class ModelParameters(BaseSettings):
     preparation_thread: bool = False
     """Use bounded threaded preparation in supporting runtimes; disabled by default."""
 
-    memory_requirements: dict[str, ModelMemoryEstimate] = Field(default_factory=dict)
+    memory_requirements: Any = Field(default_factory=dict)
     """Measured per-copy memory estimates for the server's allocation identifiers.
 
     Required when model memory budgets are enabled. CPU and device allocations
     use distinct keys; pool identifiers and CUDA device indices do not define
     memory allocation identity. Disabled budgets leave loading unchanged.
     """
+
+    @field_validator("memory_requirements", mode="before")
+    @classmethod
+    def _coerce_memory_requirements(cls, value: Any) -> Any:
+        """Keep legacy arbitrary values while normalizing valid estimate maps."""
+        if not isinstance(value, Mapping):
+            return value
+        try:
+            return {
+                key: ModelMemoryEstimate.model_validate(estimate)
+                for key, estimate in value.items()
+            }
+        except (TypeError, ValidationError):
+            # Budget-enabled admission performs strict validation. Disabled
+            # budgets retain the legacy extra-field behavior.
+            return value
 
     @field_validator("version", mode="before")
     @classmethod
