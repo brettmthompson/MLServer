@@ -26,14 +26,10 @@ Out of the box, KServe Predictive Server includes support for streaming data to 
 
 Streaming support for the REST server is limited only to server streaming. This means that the client sends a single request to the server, and the server responds with a stream of data.
 
-The streaming endpoints are available for both the `infer` and `generate` methods through the following endpoints:
+The streaming endpoints are available through the following `infer_stream` endpoints:
 
 - `/v2/models/{model_name}/versions/{model_version}/infer_stream`
 - `/v2/models/{model_name}/infer_stream`
-- `/v2/models/{model_name}/versions/{model_version}/generate_stream`
-- `/v2/models/{model_name}/generate_stream`
-
-Note that for REST, the `generate` and `generate_stream` endpoints are aliases for the `infer` and `infer_stream` endpoints, respectively. Those names are used to better reflect the nature of the operation for Large Language Models (LLMs).
 
 
 ## gRPC Server

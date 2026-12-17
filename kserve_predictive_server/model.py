@@ -125,8 +125,8 @@ class MLModel:
         self, payloads: AsyncIterator[InferenceRequest]
     ) -> AsyncIterator[InferenceResponse]:
         """
-        Method responsible for running generation on the model, streaming a set
-        of responses back to the client.
+        Method responsible for running streaming inference on the model and
+        returning a stream of responses to the client.
 
 
         **This method can be overriden to implement your custom inference

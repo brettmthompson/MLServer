@@ -493,7 +493,7 @@ class Settings(BaseSettings):
     """Parse and encode unary REST inference JSON in parallel model workers.
 
     Nonparallel models, adaptive batching and other media types retain local
-    request preparation. Generate and streaming routes are unchanged.
+    request preparation. Streaming routes are unchanged.
     """
 
     rest_binary_tensor: bool = False
@@ -502,7 +502,7 @@ class Settings(BaseSettings):
     When enabled, unary REST inference requests carrying the
     Inference-Header-Content-Length header are parsed as a JSON header
     followed by raw binary tensor data. Standard JSON requests are
-    unaffected. Generate and streaming routes are unchanged.
+    unaffected. Streaming routes are unchanged.
     """
 
     rest_worker_binary: bool = False

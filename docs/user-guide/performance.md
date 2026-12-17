@@ -81,8 +81,8 @@ that CPU work across worker processes.
 This applies to unary `/infer` routes, including versioned routes, for models
 using parallel inference. Both `max_batch_size` and `max_batch_time` must be `0`
 in the model settings for worker JSON processing. Batched models, models without
-parallel workers and other media types retain frontend preparation. Generate
-and streaming routes retain their existing behavior.
+parallel workers and other media types retain frontend preparation. Streaming
+routes retain their existing behavior.
 
 Built-in inference success/failure counters and duration summaries remain owned
 by the frontend, so worker replacement does not discard completed requests.

@@ -265,40 +265,14 @@ async def test_infer_single_adaptive_batch_preserves_output_parameters(
         await model_registry.unload(model_settings.name)
 
 
-@pytest.mark.parametrize("sum_model", [lazy_fixture("text_model")])
-@pytest.mark.parametrize(
-    "model_name,model_version", [("text-model", "v1.2.3"), ("text-model", None)]
-)
-async def test_generate(
-    rest_client: AsyncClient,
-    generate_request: InferenceRequest,
-    model_name: str,
-    model_version: str | None,
-):
-    endpoint = f"/v2/models/{model_name}/generate"
-    if model_version is not None:
-        endpoint = f"/v2/models/{model_name}/versions/{model_version}/generate"
-
-    response = await rest_client.post(endpoint, json=generate_request.model_dump())
-    assert response.status_code == 200
-
-    prediction = InferenceResponse.model_validate(response.json())
-    assert len(prediction.outputs) == 1
-    assert prediction.outputs[0].data == TensorData(
-        root=["What is the capital of France?"]
-    )
-
-
 @pytest.mark.parametrize("settings", [lazy_fixture("settings_stream")])
 @pytest.mark.parametrize("sum_model", [lazy_fixture("text_stream_model")])
-@pytest.mark.parametrize("endpoint", ["generate_stream", "infer_stream"])
-async def test_generate_stream(
+async def test_infer_stream(
     rest_client: AsyncClient,
     generate_request: InferenceRequest,
     text_stream_model: MLModel,
-    endpoint: str,
 ):
-    endpoint = f"/v2/models/{text_stream_model.name}/{endpoint}"
+    endpoint = f"/v2/models/{text_stream_model.name}/infer_stream"
     conn = aconnect_sse(
         rest_client, "POST", endpoint, json=generate_request.model_dump()
     )
@@ -334,11 +308,10 @@ async def test_infer_headers(
     )
 
 
-@pytest.mark.parametrize("endpoint", ["infer", "generate"])
 async def test_infer_error(
-    rest_client: AsyncClient, inference_request: InferenceRequest, endpoint: str
+    rest_client: AsyncClient, inference_request: InferenceRequest
 ):
-    endpoint = f"/v2/models/my-model/versions/v0/{endpoint}"
+    endpoint = "/v2/models/my-model/versions/v0/infer"
     response = await rest_client.post(endpoint, json=inference_request.model_dump())
 
     assert response.status_code == 404

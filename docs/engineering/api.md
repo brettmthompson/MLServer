@@ -80,12 +80,8 @@ All REST endpoints live under the `/v2` prefix and follow the V2 Inference Proto
 | GET | `/v2/models/{model_name}/versions/{version}` | Versioned model metadata | `MetadataModelResponse` |
 | POST | `/v2/models/{model_name}/infer` | Run inference | `InferenceResponse` |
 | POST | `/v2/models/{model_name}/versions/{version}/infer` | Versioned inference | `InferenceResponse` |
-| POST | `/v2/models/{model_name}/generate` | Run inference (alias) | `InferenceResponse` |
-| POST | `/v2/models/{model_name}/versions/{version}/generate` | Versioned inference (alias) | `InferenceResponse` |
 | POST | `/v2/models/{model_name}/infer_stream` | Streaming inference (SSE) | `StreamingResponse` |
 | POST | `/v2/models/{model_name}/versions/{version}/infer_stream` | Versioned streaming inference | `StreamingResponse` |
-| POST | `/v2/models/{model_name}/generate_stream` | Streaming inference (alias) | `StreamingResponse` |
-| POST | `/v2/models/{model_name}/versions/{version}/generate_stream` | Versioned streaming (alias) | `StreamingResponse` |
 
 ### Model Repository Endpoints
 
@@ -383,14 +379,14 @@ HTTP headers are propagated through gRPC metadata:
 
 ## Streaming Inference (SSE)
 
-The REST streaming endpoints (`/infer_stream`, `/generate_stream`) use Server-Sent Events (SSE) to deliver incremental responses.
+The REST `/infer_stream` endpoints use Server-Sent Events (SSE) to deliver incremental responses.
 
 Each SSE frame contains a complete `InferenceResponse` JSON object:
 
 ```
-data: {"model_name":"my-llm","id":"req-1","outputs":[{"name":"output","shape":[1],"datatype":"BYTES","data":["Hello"]}]}
+data: {"model_name":"my-model","id":"req-1","outputs":[{"name":"output","shape":[1],"datatype":"BYTES","data":["Hello"]}]}
 
-data: {"model_name":"my-llm","id":"req-1","outputs":[{"name":"output","shape":[1],"datatype":"BYTES","data":[" world"]}]}
+data: {"model_name":"my-model","id":"req-1","outputs":[{"name":"output","shape":[1],"datatype":"BYTES","data":[" world"]}]}
 
 ```
 

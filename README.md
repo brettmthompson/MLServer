@@ -167,7 +167,7 @@ health checks, Prometheus metrics, and Swagger UI at
 | **Multi-model serving** | Run multiple models in a single server with independent versioning and lifecycle | Reduce infrastructure overhead; no per-model container sprawl |
 | **Parallel inference** | Bypass the Python GIL via multiprocessing worker pools | True CPU-parallel prediction for throughput-sensitive workloads |
 | **Adaptive batching** | Transparently group incoming requests into batches by size or time threshold | Higher GPU/CPU utilization without client-side batching logic |
-| **Streaming inference** | Server-Sent Events (REST) and bidirectional streaming (gRPC) | Token-by-token generation for LLMs and iterative models |
+| **Streaming inference** | Server-Sent Events (REST) and bidirectional streaming (gRPC) | Incremental responses for sequence and streaming-capable predictive workloads |
 | **Runtime security** | DEVELOPMENT / PRODUCTION dual-mode allowlist | Prevent arbitrary code execution in production images |
 | **V2 Inference Protocol** | REST + gRPC wire format standard | Client portability across serving frameworks |
 | **Prometheus metrics** | Request count, latency, and failure counters per model | Production observability out of the box |

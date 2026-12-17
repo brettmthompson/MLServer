@@ -126,11 +126,7 @@ def test_only_infer_routes_change_and_preserve_openapi_contract(
         assert {"model_name", "outputs"} <= set(response["required"])
         assert {"id", "parameters", "outputs"} <= set(response["properties"])
     check_references(schema, schema)
-    for suffix, function in (
-        ("generate", Endpoints.infer),
-        ("infer_stream", Endpoints.infer_stream),
-        ("generate_stream", Endpoints.infer_stream),
-    ):
+    for suffix, function in (("infer_stream", Endpoints.infer_stream),):
         for prefix in (
             "/v2/models/{model_name}",
             "/v2/models/{model_name}/versions/{model_version}",
@@ -142,7 +138,7 @@ def test_only_infer_routes_change_and_preserve_openapi_contract(
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_generate_and_stream_requests_keep_the_standard_paths(
+async def test_stream_requests_keep_the_standard_path(
     enabled: bool,
     settings: Settings,
     data_plane: DataPlane,
@@ -153,18 +149,12 @@ async def test_generate_and_stream_requests_keep_the_standard_paths(
     app = create_app(settings, data_plane, model_repository_handlers)
     async with AsyncClient(app=app, base_url="http://test") as client:
         response = await client.post(
-            "/v2/models/sum-model/generate", json=inference_request.model_dump()
+            "/v2/models/sum-model/infer_stream", json=inference_request.model_dump()
         )
         assert response.status_code == 200
-        assert response.json()["outputs"][0]["data"] == [6.0]
-        for path in ("infer_stream", "generate_stream"):
-            response = await client.post(
-                f"/v2/models/sum-model/{path}", json=inference_request.model_dump()
-            )
-            assert response.status_code == 200
-            assert response.headers["content-type"].startswith("text/event-stream")
-            record = response.text.removeprefix("data: ").strip()
-            assert json.loads(record)["outputs"][0]["data"] == [6.0]
+        assert response.headers["content-type"].startswith("text/event-stream")
+        record = response.text.removeprefix("data: ").strip()
+        assert json.loads(record)["outputs"][0]["data"] == [6.0]
 
 
 @pytest.mark.parametrize("state", ["unknown", "not-ready"])
