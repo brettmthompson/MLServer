@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterable
 from contextvars import copy_context
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -69,6 +70,21 @@ def preparation_cleanup_owners(
         return tuple(owner for owner in owners if isinstance(owner, _FailedDisposal))
     owner = preparation_cleanup_owner(source)
     return (owner,) if owner is not None else ()
+
+
+def merge_preparation_cleanup_owners(
+    *groups: Iterable[_FailedDisposal[Any]],
+) -> tuple[_FailedDisposal[Any], ...]:
+    """Merge owner groups without duplicating the same disposal owner."""
+    merged: list[_FailedDisposal[Any]] = []
+    seen: set[int] = set()
+    for group in groups:
+        for owner in group:
+            marker = id(owner)
+            if marker not in seen:
+                seen.add(marker)
+                merged.append(owner)
+    return tuple(merged)
 
 
 def check_preparation_cleanup(

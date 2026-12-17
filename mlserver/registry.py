@@ -11,6 +11,7 @@ from prometheus_client import Counter
 from .context import model_context, model_load_context
 from .preparation import (
     check_preparation_cleanup,
+    merge_preparation_cleanup_owners,
     preparation_cleanup_owners,
     preparation_cleanup_scope,
 )
@@ -687,15 +688,13 @@ class SingleModelRegistry:
                             )
                         raise
                     finally:
-                        owners = (
-                            *prior_owners,
-                            *preparation_cleanup_owners(model),
-                            *hook_owners,
+                        owners = merge_preparation_cleanup_owners(
+                            prior_owners,
+                            preparation_cleanup_owners(model),
+                            hook_owners,
                         )
                         if owners:
                             setattr(model, "_preparation_cleanup_owners", owners)
-                            if loaded is not model:
-                                setattr(loaded, "_preparation_cleanup_owners", owners)
                         _model_load_hook.reset(token)
                         hook.owner = None
                         hook.settlements.clear()
@@ -749,9 +748,9 @@ class SingleModelRegistry:
             # success. Do not publish while that preparation still owns an
             # undisposed result; the normal failure path retains the task and
             # its reservation for cleanup reporting.
-            preparation_owners = (
-                *preparation_cleanup_owners(model),
-                *preparation_cleanup_owners(preparation),
+            preparation_owners = merge_preparation_cleanup_owners(
+                preparation_cleanup_owners(model),
+                preparation_cleanup_owners(preparation),
             )
             if preparation_owners:
                 setattr(model, "_preparation_cleanup_owners", preparation_owners)
@@ -1105,7 +1104,9 @@ class SingleModelRegistry:
             except asyncio.CancelledError:
                 task_owners = preparation_cleanup_owners(preparation)
                 if task_owners:
-                    preparation_owners = (*preparation_owners, *task_owners)
+                    preparation_owners = merge_preparation_cleanup_owners(
+                        preparation_owners, task_owners
+                    )
                 if preparation.cancelled():
                     raise ModelUnloadError(
                         "Preparation was cancelled before settlement; "
@@ -1118,7 +1119,9 @@ class SingleModelRegistry:
                 pass
             task_owners = preparation_cleanup_owners(preparation)
             if task_owners:
-                preparation_owners = (*preparation_owners, *task_owners)
+                preparation_owners = merge_preparation_cleanup_owners(
+                    preparation_owners, task_owners
+                )
         # Runtime preparation may finalize metadata such as version. Identity
         # checks must compare the settled candidate, not its pre-preparation
         # settings.
