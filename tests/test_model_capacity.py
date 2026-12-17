@@ -11,7 +11,12 @@ import weakref
 
 import pytest
 
-from mlserver.errors import ModelLoadError, ModelUnloadError, ModelValidationError
+from mlserver.errors import (
+    ModelDraining,
+    ModelLoadError,
+    ModelUnloadError,
+    ModelValidationError,
+)
 from mlserver.inference_lifetime import own_inference_task
 from mlserver.model_capacity import ModelCapacity
 from mlserver import preparation
@@ -1119,6 +1124,182 @@ async def test_successful_load_cannot_hide_child_disposal_failure(
             assert capacity.snapshot()["host"].reserved == 0
             assert not descriptors
     finally:
+        release.set()
+        for descriptor in descriptors:
+            os.close(descriptor)
+        descriptors.clear()
+        preparation._failed_disposals.clear()
+        for name in list(registry._models):
+            try:
+                await registry.unload(name)
+            except Exception:
+                pass
+
+
+@pytest.mark.parametrize("disposal_fails", [False, True])
+async def test_load_hook_preparation_disposal_keeps_candidate_charge(
+    monkeypatch, disposal_fails
+):
+    monkeypatch.setattr(preparation, "_slot", Lock())
+    monkeypatch.setattr(preparation, "_failed_disposals", [])
+    capacity = ModelCapacity({"host": 100})
+    descriptors = []
+    registry = None
+
+    def construct():
+        descriptor = os.open(os.devnull, os.O_RDONLY)
+        descriptors.append(descriptor)
+        registry.stop_loading()
+        return descriptor
+
+    def discard(descriptor):
+        if disposal_fails:
+            raise RuntimeError("descriptor disposal failed")
+        os.close(descriptor)
+        descriptors.remove(descriptor)
+
+    async def hook(model):
+        await preparation.prepare_model(construct, model.settings, discard)
+        return model
+
+    registry = MultiModelRegistry(
+        model_capacity=capacity,
+        on_model_load=[hook],
+    )
+    try:
+        if disposal_fails:
+            with pytest.raises(ModelLoadError, match="load and cleanup failed"):
+                await asyncio.wait_for(registry.load(_settings()), 5)
+            assert capacity.snapshot()["host"].reserved == 70
+            assert preparation._failed_disposals
+            os.fstat(descriptors[0])
+        else:
+            with pytest.raises(ModelDraining):
+                await asyncio.wait_for(registry.load(_settings()), 5)
+            assert capacity.snapshot()["host"].reserved == 0
+            assert not descriptors
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
+        descriptors.clear()
+        preparation._failed_disposals.clear()
+        if registry is not None:
+            for name in list(registry._models):
+                try:
+                    await registry.unload(name)
+                except Exception:
+                    pass
+
+
+@pytest.mark.parametrize(
+    ("mode", "translate_child_failure"),
+    [("child", False), ("child", True), ("taskgroup", False)],
+)
+@pytest.mark.parametrize("replacement", [False, True])
+@pytest.mark.parametrize("disposal_fails", [False, True])
+async def test_handled_hook_child_disposal_cannot_publish_or_lose_charge(
+    monkeypatch, mode, translate_child_failure, replacement, disposal_fails
+):
+    monkeypatch.setattr(preparation, "_slot", Lock())
+    monkeypatch.setattr(preparation, "_failed_disposals", [])
+    capacity = ModelCapacity({"host": 300})
+    registry = MultiModelRegistry(model_capacity=capacity)
+    unrelated = await registry.load(_settings("unrelated"))
+    old = await registry.load(_settings("candidate")) if replacement else None
+    entered = Event()
+    release = Event()
+    descriptors = []
+    hook_added = False
+
+    def construct():
+        descriptor = os.open(os.devnull, os.O_RDONLY)
+        descriptors.append(descriptor)
+        entered.set()
+        assert release.wait(5)
+        return descriptor
+
+    def discard(descriptor):
+        if disposal_fails:
+            raise RuntimeError("descriptor disposal failed")
+        os.close(descriptor)
+        descriptors.remove(descriptor)
+
+    async def hook(model):
+        model.settings.parameters.preparation_thread = True
+
+        async def prepare_child():
+            return await preparation.prepare_model(construct, model.settings, discard)
+
+        if mode == "child":
+            child = asyncio.create_task(prepare_child())
+            async with asyncio.timeout(5):
+                while not entered.is_set():
+                    await asyncio.sleep(0)
+            child.cancel()
+            release.set()
+            try:
+                await child
+            except asyncio.CancelledError:
+                pass
+        else:
+            async with asyncio.TaskGroup() as group:
+                child = group.create_task(prepare_child())
+                async with asyncio.timeout(5):
+                    while not entered.is_set():
+                        await asyncio.sleep(0)
+                child.cancel()
+                release.set()
+        if translate_child_failure:
+            raise RuntimeError("translated hook child failure")
+        return model
+
+    registry._on_model_load.append(hook)
+    hook_added = True
+    try:
+        if translate_child_failure:
+            expected = ModelLoadError if disposal_fails else RuntimeError
+            with pytest.raises(expected):
+                await asyncio.wait_for(registry.load(_settings("candidate")), 5)
+            if disposal_fails:
+                assert capacity.snapshot()["host"].reserved == (
+                    170 if replacement else 120
+                )
+                assert preparation._failed_disposals
+                os.fstat(descriptors[0])
+                if replacement:
+                    assert await registry.get_model("candidate") is old
+            else:
+                assert capacity.snapshot()["host"].reserved == (
+                    100 if replacement else 50
+                )
+            await registry.unload(unrelated.name)
+            expected_after_unrelated = (
+                (120 if replacement else 70)
+                if disposal_fails
+                else (50 if replacement else 0)
+            )
+            assert capacity.snapshot()["host"].reserved == expected_after_unrelated
+        elif disposal_fails:
+            with pytest.raises(ModelLoadError, match="load and cleanup failed"):
+                await asyncio.wait_for(registry.load(_settings("candidate")), 5)
+            assert capacity.snapshot()["host"].reserved == (170 if replacement else 120)
+            assert preparation._failed_disposals
+            os.fstat(descriptors[0])
+            if replacement:
+                assert await registry.get_model("candidate") is old
+            await registry.unload(unrelated.name)
+            assert capacity.snapshot()["host"].reserved == (120 if replacement else 70)
+        else:
+            loaded = await asyncio.wait_for(registry.load(_settings("candidate")), 5)
+            assert loaded.ready
+            assert not descriptors
+            await registry.unload(unrelated.name)
+            assert capacity.snapshot()["host"].reserved == 50
+            await registry.unload(loaded.name)
+            assert capacity.snapshot()["host"].reserved == 0
+    finally:
+        if hook_added:
+            registry._on_model_load.remove(hook)
         release.set()
         for descriptor in descriptors:
             os.close(descriptor)

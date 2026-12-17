@@ -634,37 +634,43 @@ class SingleModelRegistry:
                     check_load()
                     hook = _ModelLoadHook(asyncio.current_task(), load_owner=load_owner)
                     token = _model_load_hook.set(hook)
+                    hook_owners = []
+                    prior_owners = preparation_cleanup_owners(model)
+                    loaded = model
                     try:
-                        loaded = await callback(model)
-                        if model._memory_reservation is not None:
-                            if (
-                                loaded._memory_reservation is not None
-                                and loaded._memory_reservation
-                                is not model._memory_reservation
-                            ):
-                                raise ModelValidationError(
-                                    "Load hooks cannot substitute another model "
-                                    "memory reservation"
-                                )
-                            loaded._memory_reservation = model._memory_reservation
-                        # Load hooks can wrap the prepared model without moving
-                        # its execution to another pool.
-                        if loaded._dispatcher is None:
-                            loaded._dispatcher = load_owner.model._dispatcher
-                        model = loaded
-                        model._preparing = True
-                        # Endpoints installed by earlier hooks keep their bound
-                        # methods but share the final instance's admission gate.
-                        load_owner.model = model
-                        hook_models.append(model)
-                        # The returned wrapper may already own resources. Adopt
-                        # its cleanup before rejecting its declared costs.
-                        if model._memory_reservation is not None:
-                            model._memory_reservation.check_settings(model.settings)
-                        target = self._find_exact_version(model.version)
-                        if target is not model:
-                            await drain((target,))
-                        check_load()
+                        # Hooks may perform preparation before model.load(); keep
+                        # any failed-disposal owner on this exact candidate.
+                        with preparation_cleanup_scope() as hook_owners:
+                            loaded = await callback(model)
+                            if model._memory_reservation is not None:
+                                if (
+                                    loaded._memory_reservation is not None
+                                    and loaded._memory_reservation
+                                    is not model._memory_reservation
+                                ):
+                                    raise ModelValidationError(
+                                        "Load hooks cannot substitute another model "
+                                        "memory reservation"
+                                    )
+                                loaded._memory_reservation = model._memory_reservation
+                            # Load hooks can wrap the prepared model without moving
+                            # its execution to another pool.
+                            if loaded._dispatcher is None:
+                                loaded._dispatcher = load_owner.model._dispatcher
+                            model = loaded
+                            model._preparing = True
+                            # Endpoints installed by earlier hooks keep their bound
+                            # methods but share the final instance's admission gate.
+                            load_owner.model = model
+                            hook_models.append(model)
+                            # The returned wrapper may already own resources. Adopt
+                            # its cleanup before rejecting its declared costs.
+                            if model._memory_reservation is not None:
+                                model._memory_reservation.check_settings(model.settings)
+                            target = self._find_exact_version(model.version)
+                            if target is not model:
+                                await drain((target,))
+                            check_load()
                     except (
                         Exception,
                         asyncio.CancelledError,
@@ -681,6 +687,15 @@ class SingleModelRegistry:
                             )
                         raise
                     finally:
+                        owners = (
+                            *prior_owners,
+                            *preparation_cleanup_owners(model),
+                            *hook_owners,
+                        )
+                        if owners:
+                            setattr(model, "_preparation_cleanup_owners", owners)
+                            if loaded is not model:
+                                setattr(loaded, "_preparation_cleanup_owners", owners)
                         _model_load_hook.reset(token)
                         hook.owner = None
                         hook.settlements.clear()
@@ -734,8 +749,12 @@ class SingleModelRegistry:
             # success. Do not publish while that preparation still owns an
             # undisposed result; the normal failure path retains the task and
             # its reservation for cleanup reporting.
-            preparation_owners = preparation_cleanup_owners(preparation)
+            preparation_owners = (
+                *preparation_cleanup_owners(model),
+                *preparation_cleanup_owners(preparation),
+            )
             if preparation_owners:
+                setattr(model, "_preparation_cleanup_owners", preparation_owners)
                 check_preparation_cleanup(preparation_owners)
             # Runtime preparation may finalize or replace the settings that
             # determine the candidate's promised native costs. Revalidate the
@@ -1079,12 +1098,14 @@ class SingleModelRegistry:
         budgeted = reservation is not None or bool(
             model.settings.parameters and model.settings.parameters.memory_requirements
         )
-        preparation_owners = preparation_cleanup_owners(None)
+        preparation_owners = preparation_cleanup_owners(model)
         if preparation is not None:
             try:
                 await asyncio.shield(preparation)
             except asyncio.CancelledError:
-                preparation_owners = preparation_cleanup_owners(preparation)
+                task_owners = preparation_cleanup_owners(preparation)
+                if task_owners:
+                    preparation_owners = (*preparation_owners, *task_owners)
                 if preparation.cancelled():
                     raise ModelUnloadError(
                         "Preparation was cancelled before settlement; "
@@ -1095,7 +1116,9 @@ class SingleModelRegistry:
                 # The caller or the abandoned preparation's observer reports
                 # this error. Cleanup must still release partially built state.
                 pass
-            preparation_owners = preparation_cleanup_owners(preparation)
+            task_owners = preparation_cleanup_owners(preparation)
+            if task_owners:
+                preparation_owners = (*preparation_owners, *task_owners)
         # Runtime preparation may finalize metadata such as version. Identity
         # checks must compare the settled candidate, not its pre-preparation
         # settings.
